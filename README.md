@@ -114,7 +114,7 @@ The [reference](docs/reference.md) covers every kind of source (Microsoft 365, w
 
 ## Contributing
 
-Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities in Macwarden itself privately, see [SECURITY.md](SECURITY.md). Changes are listed in the [changelog](CHANGELOG.md).
+Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities in Macwarden itself privately, see [SECURITY.md](SECURITY.md). Changes are listed in the [changelog](CHANGELOG.md). Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licence and notices
 

@@ -1,0 +1,11 @@
+# Macwarden has no package dependencies. The only third-party code in this repository's
+# automation are the GitHub Actions in the workflows, pinned to commits. Dependabot proposes
+# updates to those pins.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

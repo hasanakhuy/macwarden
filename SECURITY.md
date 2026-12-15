@@ -6,6 +6,14 @@ Please do not open a public issue for a vulnerability in Macwarden. Use **Securi
 
 Include the version (`macwarden --version`), your macOS version and the steps to reproduce. You can expect a first answer within a week. Fixes are released for the latest version only.
 
+## How this repository is checked
+
+- Every push runs the tests on macOS and Linux, including the test that enforces the design rules.
+- GitHub code scanning (CodeQL) analyses the Python code for security flaws.
+- GitHub secret scanning with push protection blocks credentials from being committed.
+- The actions used by the workflows are pinned to commits, and Dependabot proposes updates to those pins.
+- Releases contain source code only. There are no binaries to scan or sign.
+
 ## What Macwarden does and does not do
 
 - It reads and reports. It does not block, quarantine or remove anything, and it is not a replacement for antivirus or endpoint protection.
