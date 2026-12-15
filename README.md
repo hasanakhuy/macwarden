@@ -8,6 +8,17 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 
 ![Overview with sample data](docs/overview.png)
 
+## Design principles
+
+A security tool should not itself be something to worry about. Macwarden is built to offer as little attack surface as possible:
+
+- **Local.** Everything runs on your Mac under your user account. There is no server, no account, no telemetry and no update check.
+- **No dependencies.** The package uses only the Python standard library. Nothing else is downloaded when you install it, and a test fails the build if that ever changes.
+- **Few tools.** Macwarden starts only programs that ship with macOS, each by its absolute path. The scanners (Homebrew, OSV-Scanner, Gitleaks) and the menu bar host (SwiftBar) are optional, installed by you and used only if you switch the matching check on.
+- **No open port.** Nothing listens on the network. The overview is a static file without scripts, opened straight from disk.
+- **Read-only, no privileges.** No administrator rights, no system extension, no changes to your system. Macwarden reports; it does not block or delete.
+- **Small and readable.** A few thousand lines of Python in ten modules, so the code can be read before it is trusted.
+
 ## Switching it on
 
 You need macOS with Python 3.11 or newer. Macwarden itself uses only the standard library.
@@ -67,6 +78,7 @@ To remove it completely:
 macwarden disable
 pipx uninstall macwarden
 rm -r "$HOME/Library/Application Support/Macwarden"
+rm -r "$HOME/Library/Macwarden-MenuBar"
 ```
 
 ## Trying it without installing

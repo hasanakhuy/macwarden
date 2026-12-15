@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import re
-import shutil
 import smtplib
 import sqlite3
 import ssl
@@ -25,7 +24,6 @@ KINDS = {
     "osv", "gitleaks", "homebrew", "mac_inventory", "dns", "website", "event_file", "advisory_inventory",
 }
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}\Z")
-RUN_LINK = re.compile(r"(?:raycast|shortcuts)://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]{1,300}\Z")
 MAILBOX = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}\Z")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -122,9 +120,6 @@ def parse_config(path):
     for source in collectors:
         # Internal reference for sources that remember their last state. Not part of the file.
         source["_state_dir"] = str(state)
-    link = config.get("run_link")
-    if link is not None and (not isinstance(link, str) or not RUN_LINK.fullmatch(link)):
-        raise ValueError("run_link must start with raycast:// or shortcuts:// and must not contain spaces.")
     smtp = config.get("smtp")
     if smtp is not None:
         if not isinstance(smtp, dict):
@@ -466,12 +461,8 @@ def notify(db, config, now=None, *, sender=smtp_send):
     return len(urgent) + len(weekly)
 
 
-NOTIFIER_PATH = "/opt/homebrew/bin:/usr/local/bin"
-NOTICE_GROUP = "local.macwarden"
-
-
 def _notice_text(value, size):
-    """Shortens a text for the notification. terminal-notifier reads leading special characters as an option."""
+    """Shortens a text for the notification."""
     text = clean_text(value, size)
     if len(clean_text(value, size + 1)) > size:
         text = text[: size - 1].rstrip() + "…"
@@ -479,42 +470,28 @@ def _notice_text(value, size):
 
 
 def mac_notification(title, subtitle, message, report=None):
-    """Shows a macOS notification. With terminal-notifier a click opens the local overview.
+    """Shows a macOS notification through the built-in osascript.
 
     Every text is passed as its own argument and is never evaluated as a command.
     """
     if sys.platform != "darwin":
         raise RuntimeError("Local notifications exist only on macOS.")
-    title, subtitle, message = _notice_text(title, 60), _notice_text(subtitle, 90), _notice_text(message, 260)
-    commands = []
-    notifier = shutil.which("terminal-notifier", path=NOTIFIER_PATH)
-    if notifier:
-        rich = [
-            notifier, "-title", title, "-subtitle", subtitle, "-message", message,
-            "-group", NOTICE_GROUP, "-sound", "default",
-        ]
-        if report is not None and Path(report).is_file():
-            rich.extend(["-open", Path(report).resolve().as_uri()])
-        commands.append(rich)
-    plain = ["/usr/bin/osascript"]
+    command = ["/usr/bin/osascript"]
     for line in (
         "on run argv",
         'display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv) sound name "default"',
         "end run",
     ):
-        plain.extend(["-e", line])
-    commands.append([*plain, title, subtitle, message])
-    # If terminal-notifier fails, for example for lack of permission, Script Editor shows the same texts.
-    for command in commands:
-        try:
-            subprocess.run(
-                command, env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
-            )
-            return Path(command[0]).name
-        except (OSError, subprocess.SubprocessError):
-            continue
-    raise RuntimeError("The macOS notification could not be shown.")
+        command.extend(["-e", line])
+    command.extend([_notice_text(title, 60), _notice_text(subtitle, 90), _notice_text(message, 260)])
+    try:
+        subprocess.run(
+            command, env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError("The macOS notification could not be shown.") from None
+    return "osascript"
 
 
 # SwiftBar finds a plugin by the name before the first dot, not by the full file name.

@@ -13,3 +13,23 @@ Include the version (`macwarden --version`), your macOS version and the steps to
 - It stores no secrets in its configuration. Credentials for optional sources come from the macOS keychain or an environment variable.
 - It runs the scanners you configure (Homebrew, OSV-Scanner, Gitleaks) with a reduced environment and only on the paths you name. Their findings are as good as those tools and their databases.
 - While the Mac sleeps or is switched off, nothing is checked.
+
+## Attack surface
+
+Macwarden uses only the Python standard library and has no install-time dependencies. `tests/test_monitor.py` enforces this, along with the rules that no subprocess goes through a shell and nothing listens on a socket.
+
+Programs it starts, all part of macOS and called by absolute path with a reduced environment:
+
+| Program | Purpose |
+|---|---|
+| `/bin/launchctl` | load and unload the background service |
+| `/usr/bin/osascript` | show a notification, set the icon of the start script |
+| `/usr/bin/open` | open the overview, start SwiftBar |
+| `/usr/bin/defaults`, `/usr/bin/pgrep` | read SwiftBar's plugin folder, see whether it runs |
+| `/usr/bin/security` | read a secret from the keychain, only for sources that need one |
+| `/usr/bin/codesign` | verify the signature of apps you name |
+| `/usr/bin/dig` | DNS checks |
+
+Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`, `mdatp`.
+
+Outgoing connections, only when the matching source is configured: the public OSV database (through Homebrew and OSV-Scanner), your DNS resolver, Microsoft Graph, the website you name, your SMTP server. Redirects are not followed and TLS certificates are always verified.

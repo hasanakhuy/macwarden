@@ -151,7 +151,7 @@ def run_pass(db, config, state, now, *, force=False, quick=False, html=None, no_
         events, sources = view(db, names)
         try:
             write_report(
-                html, events, sources, now, collectors=config["collectors"], run_link=config.get("run_link"),
+                html, events, sources, now, collectors=config["collectors"],
                 acknowledged=acknowledged_count(db, names),
             )
             write_status(html.with_name("status.json"), events, sources, now, collectors=config["collectors"])
@@ -446,8 +446,8 @@ def main(argv=None):
                 "Source and finding appear here. First: the recommended first action.",
                 state / "status.html",
             )
-            if used in {"SwiftBar", "terminal-notifier"}:
-                print(f"Test notification sent through {used}. A click opens the overview.")
+            if used == "SwiftBar":
+                print("Test notification sent through SwiftBar. A click opens the overview.")
             else:
                 print("Test notification sent through Script Editor.")
             print("If nothing appears, allow notifications for this sender in macOS System Settings.")
@@ -488,7 +488,7 @@ def main(argv=None):
             events, sources = view(db, [source["name"] for source in config["collectors"]], getattr(args, "all", False))
             if args.command == "report":
                 write_report(
-                    args.path, events, sources, now, collectors=config["collectors"], run_link=config.get("run_link"),
+                    args.path, events, sources, now, collectors=config["collectors"],
                     acknowledged=acknowledged_count(db, [source["name"] for source in config["collectors"]]),
                 )
                 print(f"Overview created: {args.path.absolute()}")

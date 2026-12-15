@@ -130,22 +130,35 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(core._notice_text("[x] " + "a" * 300, 20), "Alert: [x] aaaaaaaaaaaaaaa…")
         self.assertNotIn("Quiet", str(shown))
 
-    def test_run_link_is_limited_to_known_schemes_and_renders_a_button(self):
-        from macwarden.report import write_report
-        config = self.directory / "link.json"
-        base = {"version": 1, "state_dir": str(self.directory / "s"), "collectors": [{"kind": "homebrew", "name": "brew"}]}
-        for link in ("https://example.org/x", "raycast://a b", 'raycast://x"onclick', "javascript:alert(1)"):
-            config.write_text(json.dumps({**base, "run_link": link}), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                core.parse_config(config)
-        good = "raycast://script-commands/macwarden-check"
-        config.write_text(json.dumps({**base, "run_link": good}), encoding="utf-8")
-        core.parse_config(config)
-        page = self.directory / "page.html"
-        write_report(page, [], [], 100, run_link=good)
-        self.assertIn(f'href="{good}"', page.read_text(encoding="utf-8"))
-        write_report(page, [], [], 100, run_link="https://example.org/x")
-        self.assertNotIn("Check everything now", page.read_text(encoding="utf-8"))
+    def test_package_stays_local_and_dependency_free(self):
+        """The design rule as a test: standard library only, no shell, no listening socket, no dependencies."""
+        import ast
+        import tomllib
+        root = Path(__file__).resolve().parents[1]
+        modules = sorted((root / "macwarden").glob("*.py"))
+        self.assertGreater(len(modules), 5)
+        for module in modules:
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                    names = [node.module]
+                for name in names:
+                    self.assertIn(name.split(".")[0], sys.stdlib_module_names, f"{module.name} imports {name}")
+                if isinstance(node, ast.keyword) and node.arg == "shell":
+                    self.fail(f"{module.name} passes shell= to a subprocess")
+                if isinstance(node, ast.Attribute) and node.attr in {"listen", "bind", "serve_forever"}:
+                    self.fail(f"{module.name} uses .{node.attr}")
+                if (isinstance(node, ast.Attribute) and node.attr in {"system", "popen"}
+                        and isinstance(node.value, ast.Name) and node.value.id == "os"):
+                    self.fail(f"{module.name} uses os.{node.attr}")
+                if isinstance(node, ast.Name) and node.id in {"eval", "exec", "pickle", "socketserver"}:
+                    self.fail(f"{module.name} uses {node.id}")
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        self.assertFalse(project.get("dependencies"))
+        self.assertFalse(project.get("optional-dependencies"))
 
     def test_quick_run_checks_only_light_sources_before_they_are_due(self):
         sources = [

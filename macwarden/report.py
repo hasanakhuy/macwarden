@@ -59,7 +59,6 @@ h1 { font-size: clamp(1.45rem, 2.6vw, 2.05rem); line-height: 1.15; font-weight: 
 .figure.is-calm dd { color: var(--calm); }
 .runs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .4rem 2.2rem; align-items: center; padding-block: .85rem; font-size: .9rem; color: var(--muted); }
 .runs b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
-.button { margin-left: auto; display: inline-block; padding: .45rem .95rem; border-radius: .7rem; background: var(--link); color: var(--tile); font-weight: 650; text-decoration: none; }
 section { margin-top: 2rem; }
 h2 { font-size: 1.15rem; font-weight: 700; }
 .lede { color: var(--muted); font-size: .88rem; margin-top: .15rem; max-width: 46rem; }
@@ -118,7 +117,6 @@ summary::-webkit-details-marker { display: none; }
     .row > summary { grid-template-columns: 4.2rem minmax(0, 1fr) 1rem; }
     .count { display: none; }
     .inside { padding-left: 1.1rem; }
-    .button { margin-left: 0; }
 }
 @media print { details > *:not(summary) { display: block; } .page { width: 100%; } }
 """
@@ -354,7 +352,7 @@ def figure(label, value, tone=""):
 
 
 def write_report(
-    destination, events, sources, now, *, demo=False, collectors=None, run_link=None, acknowledged=None,
+    destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None,
 ):
     urgent_groups = list(group_events([event for event in events if event["level"] >= 30]).values())
     medium = [event for event in events if event["level"] == 20]
@@ -386,8 +384,6 @@ def write_report(
     if collectors and not demo:
         runs.append(f'<span>Next automatic run around <b>{esc(brief(now + 900, now))}</b></span>')
         runs.append('<span>The agent starts at every login and then every 15 minutes.</span>')
-    link = run_link if run_link and run_link.startswith(("raycast://", "shortcuts://")) else None
-    button = f'<a class="button" href="{esc(link)}">Check everything now</a>' if link else ""
 
     sections = []
     if urgent_groups:
@@ -427,7 +423,7 @@ def write_report(
         f'<h1>{esc(headline)}</h1>{also}'
         f'{"" if events else "<p>As soon as a source reports something, it appears here.</p>"}</div></header>'
         f'<dl class="figures">{"".join(figures)}</dl>'
-        f'<div class="tile runs">{"".join(runs)}{button}</div></div>'
+        f'<div class="tile runs">{"".join(runs)}</div></div>'
         f'{"".join(sections)}</main></body></html>'
     )
     destination = Path(destination)
