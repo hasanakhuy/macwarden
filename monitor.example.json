@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "state_dir": "~/Library/Application Support/Macwarden",
+  "digest_interval_hours": 168,
+  "correlation_window_hours": 24,
+  "collectors": [
+    {
+      "kind": "mac_defender_health",
+      "name": "mac-sensor",
+      "interval_minutes": 30
+    },
+    {
+      "kind": "microsoft_defender",
+      "name": "defender-incidents",
+      "tenant_id": "00000000-0000-0000-0000-000000000000",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "secret_env": "MACWARDEN_DEFENDER_SECRET"
+    },
+    {
+      "kind": "entra_audit",
+      "name": "entra-audit",
+      "tenant_id": "00000000-0000-0000-0000-000000000000",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "secret_env": "MACWARDEN_ENTRA_AUDIT_SECRET",
+      "lookback_hours": 72
+    },
+    {
+      "kind": "entra_risk",
+      "name": "entra-risk",
+      "tenant_id": "00000000-0000-0000-0000-000000000000",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "secret_env": "MACWARDEN_ENTRA_RISK_SECRET"
+    },
+    {
+      "kind": "osv",
+      "name": "packages",
+      "interval_minutes": 1440,
+      "offline": true,
+      "refresh_db": true,
+      "lockfiles": ["/Users/YOURNAME/Projects/example/package-lock.json"]
+    },
+    {
+      "kind": "gitleaks",
+      "name": "git-secrets",
+      "interval_minutes": 1440,
+      "path": "/Users/YOURNAME/Projects/example"
+    },
+    {
+      "kind": "homebrew",
+      "name": "homebrew-formulae",
+      "interval_minutes": 1440
+    },
+    {
+      "kind": "event_file",
+      "name": "external-alerts",
+      "path": "/Users/YOURNAME/Library/Application Support/Macwarden/external-alerts.ndjson"
+    },
+    {
+      "kind": "advisory_inventory",
+      "name": "tool-advisories",
+      "interval_minutes": 1440,
+      "inventory_path": "/Users/YOURNAME/Library/Application Support/Macwarden/tools.json",
+      "advisories_path": "/Users/YOURNAME/Library/Application Support/Macwarden/malicious-versions.ndjson"
+    },
+    {
+      "kind": "dns",
+      "name": "domain-mx",
+      "hostname": "company.example",
+      "record_type": "MX",
+      "expected": ["10 mail.company.example."]
+    },
+    {
+      "kind": "website",
+      "name": "website-integrity",
+      "url": "https://company.example/release.txt",
+      "expected_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

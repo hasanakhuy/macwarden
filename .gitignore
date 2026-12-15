@@ -1,0 +1,13 @@
+__pycache__/
+monitor.json
+*.sqlite3
+*.sqlite3-*
+launchd*.log
+preview-*.html
+demo.html
+.private-patterns
+build/
+dist/
+*.egg-info/
+.venv/
+.DS_Store
