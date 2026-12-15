@@ -30,6 +30,6 @@ Programs it starts, all part of macOS and called by absolute path with a reduced
 | `/usr/bin/codesign` | verify the signature of apps you name |
 | `/usr/bin/dig` | DNS checks |
 
-Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`, `mdatp`.
+Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`, `mdatp`. A scanner is not started if its program file is writable by others or belongs to another user.
 
 Outgoing connections, only when the matching source is configured: the public OSV database (through Homebrew and OSV-Scanner), your DNS resolver, Microsoft Graph, the website you name, your SMTP server. Redirects are not followed and TLS certificates are always verified.

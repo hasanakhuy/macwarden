@@ -243,8 +243,31 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("High: DNS / differs (domain-mx)", alarm)
         self.assertEqual(sum(text.count("|") > 1 for text in alarm.splitlines()), 0)
         self.assertIn("Is the agent still running?", menubar.render(state, launcher, now + 3600))
+        # A finished manual check is visible in the menu bar for a moment, a running one as long as it runs.
+        (state / "manual-done").touch()
+        done = menubar.render(state, launcher)
+        self.assertEqual(title(done), f'1 checked | image="{IMAGES["alarm"]}"')
+        self.assertIn("Checked just now, at ", done)
+        self.assertNotIn("checked", title(menubar.render(state, launcher, int(time.time()) + 60)))
         (state / "manual-run").touch()
-        self.assertIn(":arrow.triangle.2.circlepath:", menubar.render(state, launcher).splitlines()[0])
+        self.assertIn(":arrow.triangle.2.circlepath: checking", title(menubar.render(state, launcher)))
+
+    def test_scanners_are_not_started_when_others_could_have_replaced_them(self):
+        tool = self.directory / "gitleaks"
+        tool.write_text("#!/bin/sh\necho started\n", encoding="utf-8")
+        tool.chmod(0o755)
+        link = self.directory / "link"
+        link.symlink_to(tool)
+        self.assertEqual(developer._trusted(str(link), "gitleaks"), str(link))
+        tool.chmod(0o757)
+        with self.assertRaisesRegex(RuntimeError, "writable by others"):
+            developer._trusted(str(link), "gitleaks")
+        with self.assertRaisesRegex(RuntimeError, "writable by others"):
+            developer._scan({"executable": str(tool)}, "gitleaks", ["version"], cwd=self.directory)
+        tool.chmod(0o755)
+        self.assertEqual(developer._scan({"executable": str(tool)}, "gitleaks", [], cwd=self.directory).stdout, b"started\n")
+        with self.assertRaisesRegex(RuntimeError, "not found"):
+            developer._trusted(str(self.directory / "missing"), "gitleaks")
 
     def test_menu_bar_and_overview_count_open_items_the_same_way(self):
         from macwarden import menubar
@@ -333,6 +356,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue((state / "status.html").is_file())
         self.assertFalse((state / "manual-run").exists())
         shown = subprocess.run(["/bin/bash", str(plugin)], capture_output=True, text=True, check=True).stdout
+        self.assertTrue(shown.splitlines()[0].startswith("checked | image="))
         self.assertIn("Open overview", shown)
         self.assertIn("external-alerts: healthy", shown)
 
@@ -368,8 +392,9 @@ class MonitorTests(unittest.TestCase):
         answers = {("company.example", "MX"): ["10 mail.company.example"], ("company.example", "NS"): []}
         added, skipped = add_sources(config, domains=["Company.Example.", "company.example"], lookup=lambda host, kind: answers[(host, kind)])
         self.assertEqual(added, ["domain-company-example-mx"])
-        self.assertEqual(len(skipped), 1)
-        self.assertIn("no NS record", skipped[0])
+        self.assertEqual(len(skipped), 2)
+        self.assertIn("Baseline for MX of company.example: 10 mail.company.example.", skipped[0])
+        self.assertIn("no NS record", skipped[1])
         source = core.parse_config(config)[0]["collectors"][-1]
         self.assertEqual((source["hostname"], source["record_type"], source["expected"]), ("company.example", "MX", ["10 mail.company.example"]))
         self.assertEqual(add_sources(config, domains=["company.example"], lookup=lambda host, kind: answers[(host, kind)])[0], [])

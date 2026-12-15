@@ -105,6 +105,7 @@ summary::-webkit-details-marker { display: none; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .8rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .facts dt { color: var(--muted); font-size: .76rem; }
 .facts dd { font-size: .92rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.foot { margin-top: 2.5rem; color: var(--muted); font-size: .84rem; max-width: 46rem; }
 .empty { margin-top: .8rem; color: var(--muted); font-size: .95rem; }
 @media (max-width: 62rem) {
     .verdict, .figures { grid-column: 1 / -1; }
@@ -430,7 +431,9 @@ def write_report(
         f'{"" if events else "<p>As soon as a source reports something, it appears here.</p>"}</div></header>'
         f'<dl class="figures">{"".join(figures)}</dl>'
         f'<div class="tile runs">{"".join(runs)}</div></div>'
-        f'{"".join(sections)}</main></body></html>'
+        f'{"".join(sections)}'
+        '<p class="foot">Macwarden reports what its checks find when they run. It does not watch in real time and '
+        'blocks nothing, so a quiet page is not proof of a clean Mac.</p></main></body></html>'
     )
     destination = Path(destination)
     descriptor, temporary = tempfile.mkstemp(prefix=".macwarden-", dir=destination.parent)

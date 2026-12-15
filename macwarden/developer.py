@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,18 @@ def _local_text(value: object, limit: int = 150) -> str:
     return "".join(character if character.isprintable() else " " for character in value)[:limit].strip()
 
 
+def _trusted(executable: str, tool: str) -> str:
+    """Refuses to start a program that someone other than you or root could have replaced."""
+    try:
+        target = Path(executable).resolve(strict=True)
+        metadata = target.stat()
+    except (OSError, RuntimeError):
+        raise RuntimeError(f"{tool}: program not found.") from None
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid not in (0, os.getuid()) or metadata.st_mode & stat.S_IWOTH:
+        raise RuntimeError(f"{tool}: not started, because {target} is writable by others or belongs to another user.")
+    return executable
+
+
 def _scan(
     config: dict, tool: str, arguments: list[str], *, cwd: Path, environment: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
@@ -49,6 +63,7 @@ def _scan(
         executable = str(_path(override, "executable"))
     if executable is None:
         raise RuntimeError(f"{tool}: program not found.")
+    _trusted(executable, tool)
 
     timeout = config.get("timeout_seconds", 120)
     if type(timeout) is not int or not 1 <= timeout <= 3600:
@@ -277,13 +292,14 @@ def _git(path: Path, arguments: list[str], stdin: bytes | None = None) -> bytes 
     if executable is None:
         return None
     try:
+        _trusted(executable, "git")
         result = subprocess.run(
             [executable, "-C", str(path), *arguments],
             env={"HOME": str(Path.home()), "PATH": TOOL_PATH, "LC_ALL": "C", **GIT_ENV},
             input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
             capture_output=True, timeout=30, check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         return None
     return result.stdout if result.returncode == 0 else None
 

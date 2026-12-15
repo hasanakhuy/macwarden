@@ -177,9 +177,12 @@ def manual_check(config, state, *, full=False, pause=time.sleep):
         for attempt in (1, 2):
             try:
                 with locked_state(state) as db:
-                    return run_pass(
+                    code = run_pass(
                         db, config, state, int(time.time()), force=full, quick=not full, html=state / "status.html",
                     )
+                # The menu bar item shows "checked" for a moment, so a click has a visible result.
+                (state / "manual-done").touch()
+                return code
             except Busy:
                 if attempt == 2:
                     raise

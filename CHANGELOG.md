@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- Quick check and Full check in the menu now show "checked" next to the shield when they finish.
+- Scanners are not started if their program file is writable by others or belongs to another user.
+- `enable --domain` prints the DNS records it takes as the baseline, so you can confirm them.
+- The overview states its limits at the bottom of the page.
+- The menu bar launcher is prepared outside SwiftBar's folder, so SwiftBar never sees a second file.
+- The test workflow pins its actions to commits.
+
 ## 0.1.1
 
 - The menu bar and the overview now count open items the same way.

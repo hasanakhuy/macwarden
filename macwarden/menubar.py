@@ -76,27 +76,34 @@ def render(state, launcher=None, now=None):
             shield("stale"), "---", line("No report yet."), *actions(report, launcher),
         ]) + "\n"
 
-    try:
-        running = now - (state / "manual-run").stat().st_mtime < 600
-    except OSError:
-        running = False
+    def recent(name, seconds):
+        try:
+            return -1 < now - (state / name).stat().st_mtime < seconds
+        except OSError:
+            return False
+
+    running = recent("manual-run", 600)
+    # SwiftBar redraws right after a click and then every 15 seconds, so the word stays for 15 to 30 seconds.
+    checked = "checked" if recent("manual-done", 20) else ""
     stale = now - generated > STALE_AFTER
     urgent, failed = status.get("urgent", 0), status.get("failed", 0)
 
     if running:
-        lines = [line(":arrow.triangle.2.circlepath:", sfcolor=GREY)]
+        lines = [line(":arrow.triangle.2.circlepath: checking", sfcolor=GREY)]
     elif urgent:
-        lines = [shield("alarm", str(urgent))]
+        lines = [shield("alarm", f"{urgent} {checked}".strip())]
     elif stale:
-        lines = [shield("stale")]
+        lines = [shield("stale", checked)]
     elif failed:
-        lines = [shield("warn")]
+        lines = [shield("warn", checked)]
     else:
-        lines = [shield("ok")]
+        lines = [shield("ok", checked)]
 
     lines.append("---")
     if running:
         lines.append(line("A check is running."))
+    elif checked:
+        lines.append(line(f"Checked just now, at {clock(generated, now, seconds=True)}."))
     lines.append(line(status.get("headline", "State unknown.")))
     if stale:
         lines.append(line(f"Last report from {clock(generated, now)}. Is the agent still running?", color=AMBER))
@@ -177,10 +184,15 @@ def install(config, state, code_dir, python, *, run, home):
     target = folder / PLUGIN_FILE
     if target.is_symlink():
         raise RuntimeError(f"{target} is a symbolic link and will not be overwritten.")
-    temporary = folder / f".{PLUGIN_FILE}.neu"
-    temporary.write_text(launcher_script(python, code_dir, config), encoding="utf-8")
-    temporary.chmod(stat.S_IRWXU)
-    os.replace(temporary, target)
+    # SwiftBar loads every file that appears in its folder, so the launcher is prepared next to the
+    # folder and moved in with a single rename.
+    temporary = folder.parent / f".{PLUGIN_FILE}.{os.getpid()}"
+    try:
+        temporary.write_text(launcher_script(python, code_dir, config), encoding="utf-8")
+        temporary.chmod(stat.S_IRWXU)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
     # Start SwiftBar only if it is not running yet. A running SwiftBar notices the new file itself.
     if run(["/usr/bin/pgrep", "-x", "SwiftBar"]).returncode:
         run(["/usr/bin/open", "-g", "-a", "SwiftBar"])

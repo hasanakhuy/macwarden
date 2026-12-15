@@ -137,6 +137,8 @@ def add_sources(config_path, *, repositories=(), lockfiles=(), domains=(), looku
                 "kind": "dns", "name": _free_name(f"domain-{domain}-{kind.lower()}", taken), "interval_minutes": 60,
                 "hostname": domain, "record_type": kind, "expected": values,
             })
+            # The baseline is whatever the resolver says today, so the user has to confirm it once.
+            skipped.append(f"Baseline for {kind} of {domain}: {', '.join(values)}. Check that these records are yours.")
     if len(sources) + len(added) > 64:
         raise ValueError("More than 64 sources are not possible.")
     if added:
