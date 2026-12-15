@@ -13,7 +13,8 @@ from ._icons import IMAGES
 
 PLUGIN_FILE = "macwarden.15s.sh"
 SWIFTBAR_ID = "com.ameba.SwiftBar"
-RED, AMBER, GREY = "#d0342c,#ff6b5e", "#b37400,#f0c060", "#8e8e93"
+RED, AMBER, GREEN, GREY = "#d0342c,#ff6b5e", "#b37400,#f0c060", "#1f8f5f,#5fd39f", "#8e8e93"
+SOURCE_MARKS = {"ok": ("checkmark.circle.fill", GREEN), "waiting": ("clock", GREY), "error": ("xmark.circle.fill", RED)}
 STALE_AFTER = 45 * 60
 LABELS = {"ok": "healthy", "waiting": "not checked yet", "error": "failed"}
 HEADER = """#!/bin/bash
@@ -54,9 +55,9 @@ def shield(state, text=""):
 def actions(report, launcher):
     lines = ["---"]
     if report.is_file():
-        lines.append(line("Open overview", href=report.as_uri()))
+        lines.append(line(":doc.text.magnifyingglass: Open overview", href=report.as_uri()))
     if launcher and '"' not in launcher:
-        for label, mode in (("Quick check", "quick"), ("Full check", "full")):
+        for label, mode in ((":bolt: Quick check", "quick"), (":arrow.triangle.2.circlepath: Full check", "full")):
             lines.append(line(label, bash=launcher, param1=mode, terminal="false", refresh="true"))
     return lines
 
@@ -83,8 +84,9 @@ def render(state, launcher=None, now=None):
             return False
 
     running = recent("manual-run", 600)
-    # SwiftBar redraws right after a click and then every 15 seconds, so the word stays for 15 to 30 seconds.
-    checked = "checked" if recent("manual-done", 20) else ""
+    # SwiftBar redraws right after a click and then every 15 seconds, so the word is visible for a moment
+    # even when a background check finishes between two redraws.
+    checked = "checked" if recent("manual-done", 30) else ""
     stale = now - generated > STALE_AFTER
     urgent, failed = status.get("urgent", 0), status.get("failed", 0)
 
@@ -104,7 +106,14 @@ def render(state, launcher=None, now=None):
         lines.append(line("A check is running."))
     elif checked:
         lines.append(line(f"Checked just now, at {clock(generated, now, seconds=True)}."))
-    lines.append(line(status.get("headline", "State unknown.")))
+    # A line with an action is drawn in full colour, one without is greyed out. The verdict is the most
+    # important line, so a click on it opens the overview.
+    mark, tint = (
+        ("exclamationmark.shield.fill", RED) if urgent else ("exclamationmark.shield.fill", AMBER) if failed or stale
+        else ("checkmark.shield.fill", GREEN)
+    )
+    headline = f':{mark}: {status.get("headline", "State unknown.")}'
+    lines.append(line(headline, href=report.as_uri(), sfcolor=tint) if report.is_file() else line(headline, sfcolor=tint))
     if stale:
         lines.append(line(f"Last report from {clock(generated, now)}. Is the agent still running?", color=AMBER))
     else:
@@ -124,28 +133,41 @@ def render(state, launcher=None, now=None):
         lines.append(line(f"{routine} more item(s) without urgency"))
 
     lines.extend(actions(report, launcher))
-    lines.extend(["---", line("What is checked")])
-    for source in status.get("sources") or []:
+    sources = status.get("sources") or []
+    healthy = sum(source.get("state") == "ok" for source in sources)
+    summary = f"Sources: {healthy} of {len(sources)} healthy"
+    lines.extend(["---", line(summary, color=AMBER) if healthy < len(sources) else line(summary)])
+    # The sources sit in a submenu, so the menu itself stays short.
+    for source in sources:
         condition = source.get("state")
-        text = f'{source.get("name", "?")}: {LABELS.get(condition, "unknown")}, last {clock(source.get("last_success"), now)}'
+        mark, tint = SOURCE_MARKS.get(condition, ("questionmark.circle", GREY))
+        text = (
+            f'--:{mark}: {source.get("name", "?")}: {LABELS.get(condition, "unknown")}, '
+            f'last {clock(source.get("last_success"), now)}'
+        )
         tip = ". ".join(part for part in (source.get("subject"), source.get("rhythm")) if part)
-        options = {"tooltip": clean(tip)} if tip else {}
-        if condition == "error":
-            options["color"] = RED
+        options = {"sfcolor": tint}
+        if tip:
+            options["tooltip"] = clean(tip)
+        if report.is_file():
+            options["href"] = report.as_uri()
         lines.append(line(text, **options))
     return "\n".join(lines) + "\n"
 
 
-def launcher_script(python, code_dir, config):
+def launcher_script(python, code_dir, config, state):
     """The launcher in the plugin folder. It shows the state and starts a check on click."""
-    call = f"exec {shlex.quote(str(python))} -B -m macwarden --config {shlex.quote(str(config))}"
+    program = f"{shlex.quote(str(python))} -B -m macwarden --config {shlex.quote(str(config))}"
+    marker = shlex.quote(str(Path(state) / "manual-run"))
     return (
         HEADER
         + f"cd {shlex.quote(str(code_dir))} || exit 1\n"
         + 'case "${1:-}" in\n'
-        + f"    quick) {call} check ;;\n"
-        + f"    full) {call} check --full ;;\n"
-        + f'    *) {call} menubar "$0" ;;\n'
+        + f"    quick) exec {program} check ;;\n"
+        # The full check takes a while. It runs in the background, so SwiftBar redraws at once and
+        # shows "checking" instead of looking as if the click did nothing.
+        + f"    full) : > {marker}; ( {program} check --full >/dev/null 2>&1 & ) ;;\n"
+        + f'    *) exec {program} menubar "$0" ;;\n'
         + "esac\n"
     )
 
@@ -188,7 +210,7 @@ def install(config, state, code_dir, python, *, run, home):
     # folder and moved in with a single rename.
     temporary = folder.parent / f".{PLUGIN_FILE}.{os.getpid()}"
     try:
-        temporary.write_text(launcher_script(python, code_dir, config), encoding="utf-8")
+        temporary.write_text(launcher_script(python, code_dir, config, state), encoding="utf-8")
         temporary.chmod(stat.S_IRWXU)
         os.replace(temporary, target)
     finally:

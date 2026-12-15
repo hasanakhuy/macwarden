@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Full check from the menu now starts in the background and shows "checking" right away.
+- Tidier menu: the verdict is a full-colour line that opens the overview, the sources moved into a submenu with a mark per state.
+
 ## 0.1.3
 
 - Test fix only: one test assumed a machine without findings and failed on the macOS test runner. No change to the program.

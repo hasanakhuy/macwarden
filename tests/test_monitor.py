@@ -362,6 +362,18 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Open overview", shown)
         self.assertIn("external-alerts: healthy", shown)
 
+        # "Full check" returns at once and leaves the work to a background run, visible as "checking".
+        (state / "manual-done").unlink()
+        began = time.monotonic()
+        subprocess.run(["/bin/bash", str(plugin), "full"], capture_output=True, text=True, check=True, timeout=20)
+        self.assertLess(time.monotonic() - began, 5)
+        for _ in range(300):
+            if (state / "manual-done").exists() and not (state / "manual-run").exists():
+                break
+            time.sleep(0.2)
+        else:
+            self.fail("the background check did not finish")
+
         # Enabling a second time: the configuration stays, a repository is added, the service is reloaded.
         document["digest_interval_hours"] = 24
         config.write_text(json.dumps(document), encoding="utf-8")
