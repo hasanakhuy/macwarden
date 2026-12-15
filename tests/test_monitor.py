@@ -356,7 +356,9 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue((state / "status.html").is_file())
         self.assertFalse((state / "manual-run").exists())
         shown = subprocess.run(["/bin/bash", str(plugin)], capture_output=True, text=True, check=True).stdout
-        self.assertTrue(shown.splitlines()[0].startswith("checked | image="))
+        # The real inventory of the machine running the tests may report findings, which puts a count
+        # in front. What matters here is that the finished check is visible.
+        self.assertIn("checked | image=", shown.splitlines()[0])
         self.assertIn("Open overview", shown)
         self.assertIn("external-alerts: healthy", shown)
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Test fix only: one test assumed a machine without findings and failed on the macOS test runner. No change to the program.
+
 ## 0.1.2
 
 - Quick check and Full check in the menu now show "checked" next to the shield when they finish.
