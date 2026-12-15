@@ -4,27 +4,23 @@ import fcntl
 import json
 import os
 import re
-import smtplib
 import sqlite3
-import ssl
 import stat
 import subprocess
 import sys
-import time
 import unicodedata
 from contextlib import closing, contextmanager
-from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 LEVELS = {"low": 10, "medium": 20, "high": 30, "critical": 40}
 LABELS = {10: "Low", 20: "Medium", 30: "High", 40: "Critical"}
-KINDS = {
-    "microsoft_defender", "entra_risk", "entra_audit", "mac_defender_health",
-    "osv", "gitleaks", "homebrew", "mac_inventory", "dns", "website", "event_file", "advisory_inventory",
+KINDS = {"osv", "gitleaks", "homebrew", "mac_inventory", "open_ports", "background_items", "dns"}
+# Source kinds of earlier versions. "enable" drops them from a configuration instead of failing on it.
+RETIRED_KINDS = {
+    "event_file", "website", "advisory_inventory", "mac_defender_health", "microsoft_defender", "entra_audit", "entra_risk",
 }
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}\Z")
-MAILBOX = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}\Z")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
@@ -53,15 +49,6 @@ CREATE TABLE IF NOT EXISTS sources (
     failures INTEGER NOT NULL DEFAULT 0,
     failure_since INTEGER,
     error TEXT
-);
-CREATE TABLE IF NOT EXISTS deliveries (
-    group_key TEXT PRIMARY KEY,
-    level INTEGER NOT NULL,
-    sent_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS local_notices (
     event_id INTEGER NOT NULL,
@@ -100,6 +87,9 @@ def parse_config(path):
     names = set()
     for source in collectors:
         if not isinstance(source, dict) or not isinstance(source.get("kind"), str) or source["kind"] not in KINDS:
+            kind = source.get("kind") if isinstance(source, dict) else None
+            if kind in RETIRED_KINDS:
+                raise ValueError(f"The source kind {kind} no longer exists. Run: macwarden enable")
             raise ValueError("Unknown source kind.")
         name = source.get("name")
         if not isinstance(name, str) or not NAME.fullmatch(name) or name in names:
@@ -110,8 +100,6 @@ def parse_config(path):
         source["failure_after_minutes"] = integer(
             source.get("failure_after_minutes", max(120, interval * 2)), "failure_after_minutes", 1, 43200
         )
-    for field in ("digest_interval_hours", "correlation_window_hours"):
-        config[field] = integer(config.get(field, 168 if field == "digest_interval_hours" else 24), field, 1, 720)
     for field in ("local_notify", "local_notify_open"):
         if type(config.get(field, False)) is not bool:
             raise ValueError(f"{field} must be true or false.")
@@ -120,22 +108,6 @@ def parse_config(path):
     for source in collectors:
         # Internal reference for sources that remember their last state. Not part of the file.
         source["_state_dir"] = str(state)
-    smtp = config.get("smtp")
-    if smtp is not None:
-        if not isinstance(smtp, dict):
-            raise ValueError("smtp must be an object.")
-        for field in ("from", "to"):
-            if not isinstance(smtp.get(field), str) or not MAILBOX.fullmatch(smtp[field]):
-                raise ValueError(f"smtp.{field} needs exactly one email address.")
-        if not isinstance(smtp.get("host"), str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", smtp["host"]):
-            raise ValueError("smtp.host needs a host name.")
-        integer(smtp.get("port", 465), "smtp.port", 1, 65535)
-        if smtp.get("mode", "tls") not in {"tls", "starttls"}:
-            raise ValueError("smtp.mode must be tls or starttls.")
-        if smtp.get("user") and not (smtp.get("password_env") or smtp.get("password_keychain_service")):
-            raise ValueError("SMTP authentication is missing the reference to the password.")
-        if smtp.get("password_env") and smtp.get("password_keychain_service"):
-            raise ValueError("Choose either the keychain or an environment variable for SMTP.")
     return config, state
 
 
@@ -206,7 +178,6 @@ def put_event(db, source, item, now):
         ON CONFLICT (source, event_key) DO UPDATE SET
             generation = generation + CASE WHEN active = 0 THEN 1 ELSE 0 END,
             ack = CASE WHEN active = 0 OR excluded.level > level THEN 0 ELSE ack END,
-            notified = CASE WHEN active = 0 THEN 0 ELSE notified END,
             first_seen = CASE WHEN active = 0 THEN excluded.first_seen ELSE first_seen END,
             active = 1, level = excluded.level, title = excluded.title, action = excluded.action,
             detail = excluded.detail, url = excluded.url, asset = excluded.asset,
@@ -273,24 +244,21 @@ def record_failure(db, source, error, now):
 
 def collect(source):
     kind = source["kind"]
-    if kind in {"microsoft_defender", "entra_risk", "entra_audit", "mac_defender_health"}:
-        from . import microsoft
-        return microsoft.collect(source)
     if kind in {"osv", "gitleaks", "homebrew"}:
         from . import developer
         return developer.collect(source)
     if kind == "mac_inventory":
         from . import mac_inventory
         return mac_inventory.collect(source)
+    if kind in {"open_ports", "background_items"}:
+        from . import system
+        return system.collect(source)
     from . import external
     return external.collect(source)
 
 
 # Sources that finish within seconds. A quick run checks them right away, all others only when due.
-LIGHT_KINDS = frozenset({
-    "event_file", "dns", "website", "advisory_inventory", "mac_defender_health",
-    "microsoft_defender", "entra_audit", "entra_risk",
-})
+LIGHT_KINDS = frozenset({"dns", "open_ports", "background_items"})
 
 
 def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect):
@@ -312,6 +280,9 @@ def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect):
         except (RuntimeError, ValueError, OSError) as exc:
             record_failure(db, source, exc, now)
             failed.append(name)
+        except Exception as exc:  # noqa: BLE001 - one broken check must never stop the others or the overview
+            record_failure(db, source, RuntimeError(f"Unexpected error in this check: {type(exc).__name__}."), now)
+            failed.append(name)
     return failed
 
 
@@ -332,133 +303,6 @@ def group_events(events):
 
 def configured_sources(names):
     return [alias for name in names for alias in (name, f"Status/{name}")]
-
-
-def groups_to_send(db, now, window_hours, digest_hours, names=None):
-    with db:
-        db.execute("INSERT OR IGNORE INTO settings VALUES ('last_digest', ?)", (now,))
-        db.execute("DELETE FROM deliveries WHERE sent_at < ?", (now - window_hours * 3600,))
-    last = db.execute("SELECT value FROM settings WHERE key='last_digest'").fetchone()[0]
-    digest_due = now >= last + digest_hours * 3600
-    scope = ""
-    allowed = []
-    if names is not None:
-        allowed = configured_sources(names)
-        scope = " AND source IN (" + ",".join("?" for _ in allowed) + ")"
-    pending = db.execute(
-        f"""
-        SELECT * FROM events WHERE ack=0 AND level>notified AND (
-            (active=1 AND level>=30) OR (? AND level=20 AND (active=1 OR last_seen>=?))
-        ){scope}
-        ORDER BY level DESC, active DESC, id
-        """,
-        (digest_due, last, *allowed),
-    ).fetchall()
-    urgent, weekly = {}, {}
-    with db:
-        for key, events in group_events(pending).items():
-            delivered = db.execute("SELECT level FROM deliveries WHERE group_key = ?", (key,)).fetchone()
-            if delivered and delivered["level"] >= events[0]["level"]:
-                db.executemany("UPDATE events SET notified = level WHERE id = ?", [(event["id"],) for event in events])
-                continue
-            target = urgent if events[0]["level"] >= 30 else weekly
-            target[key] = events
-    return urgent, weekly, digest_due
-
-
-def notification_text(groups):
-    lines = []
-    for index, events in enumerate(groups.values()):
-        if index == 12:
-            lines.append(f"{len(groups) - index} more incidents in the local overview.")
-            break
-        event = events[0]
-        sources = ", ".join(sorted({entry["source"] for entry in events}))
-        lines.append(f"[{LABELS[event['level']]}] #{event['id']} {event['title']} ({sources})")
-        if not event["active"]:
-            lines.append("The source no longer reported this finding on its last run.")
-        lines.append(f"First step: {event['action']}")
-        lines.append("")
-    lines.append("Details are in your local Macwarden overview.")
-    return "\n".join(lines)
-
-
-def mark_delivery(db, groups, now, *, digest=False):
-    with db:
-        for key, events in groups.items():
-            db.execute(
-                "INSERT INTO deliveries VALUES (?, ?, ?) ON CONFLICT (group_key) DO UPDATE SET level=excluded.level, sent_at=excluded.sent_at",
-                (key, events[0]["level"], now),
-            )
-            db.executemany("UPDATE events SET notified=level WHERE id=?", [(event["id"],) for event in events])
-        if digest:
-            db.execute("UPDATE settings SET value=? WHERE key='last_digest'", (now,))
-
-
-def smtp_password(settings):
-    service = settings.get("password_keychain_service")
-    if service:
-        if sys.platform != "darwin" or not isinstance(service, str) or not service.strip():
-            raise ValueError("The SMTP keychain service is not available on this system.")
-        try:
-            result = subprocess.run(
-                ["/usr/bin/security", "find-generic-password", "-w", "-s", service],
-                env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
-                capture_output=True, timeout=8, check=True, text=True,
-            )
-        except (OSError, subprocess.SubprocessError):
-            raise RuntimeError("The SMTP password could not be read from the keychain.") from None
-        secret = result.stdout.rstrip("\r\n")
-    else:
-        name = settings.get("password_env")
-        secret = os.environ.get(name, "") if isinstance(name, str) else ""
-    if not secret:
-        raise ValueError("The SMTP password is not available.")
-    return secret
-
-
-def smtp_send(settings, subject, body):
-    message = EmailMessage()
-    message["From"] = settings["from"]
-    message["To"] = settings["to"]
-    message["Subject"] = subject
-    message.set_content(body)
-    context = ssl.create_default_context()
-    mode = settings.get("mode", "tls")
-    host, port = settings["host"], settings.get("port", 465 if mode == "tls" else 587)
-    try:
-        if mode == "tls":
-            connection = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
-        else:
-            connection = smtplib.SMTP(host, port, timeout=15)
-        with connection:
-            if mode == "starttls":
-                connection.ehlo()
-                connection.starttls(context=context)
-                connection.ehlo()
-            if settings.get("user"):
-                connection.login(settings["user"], smtp_password(settings))
-            connection.send_message(message)
-    except (OSError, smtplib.SMTPException):
-        raise RuntimeError("SMTP delivery failed. The alerts stay queued for another attempt.") from None
-
-
-def notify(db, config, now=None, *, sender=smtp_send):
-    if "smtp" not in config or config["smtp"] is None:
-        return 0
-    now = int(time.time()) if now is None else now
-    names = [source["name"] for source in config["collectors"]] if "collectors" in config else None
-    urgent, weekly, digest_due = groups_to_send(
-        db, now, config["correlation_window_hours"], config["digest_interval_hours"], names
-    )
-    if urgent:
-        sender(config["smtp"], f"Macwarden: {len(urgent)} urgent incidents", notification_text(urgent))
-        mark_delivery(db, urgent, now)
-    if weekly:
-        sender(config["smtp"], f"Macwarden: weekly summary ({len(weekly)})", notification_text(weekly))
-    if digest_due:
-        mark_delivery(db, weekly, now, digest=True)
-    return len(urgent) + len(weekly)
 
 
 def _notice_text(value, size):

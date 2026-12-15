@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from macwarden import core, developer, external, microsoft
+from macwarden import core, developer
 from macwarden.__main__ import main, view
 
 
@@ -31,25 +31,54 @@ class MonitorTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
-        self.config = {"smtp": {}, "correlation_window_hours": 24, "digest_interval_hours": 168}
-        self.deliveries = []
 
-    def send(self, settings, subject, body):
-        self.deliveries.append((subject, body))
+    def test_related_findings_share_one_card_and_a_higher_severity_reopens_an_acknowledged_one(self):
+        from macwarden.report import write_report
+        page = self.directory / "page.html"
 
-    def test_grouping_deduplication_and_severity_upgrade(self):
+        def overview(db):
+            events, sources = view(db, ["scanner", "feed"])
+            write_report(page, events, sources, BASE_TIME)
+            return events, page.read_text(encoding="utf-8")
+
+        with core.locked_state(self.directory / "state") as db:
+            core.record_snapshot(db, "scanner", [event("mac", correlation="shared", detail="first")], BASE_TIME)
+            core.record_snapshot(db, "feed", [event("tenant", correlation="shared")], BASE_TIME)
+            events, body = overview(db)
+            self.assertEqual(len(events), 2)
+            self.assertEqual(body.count('<article class="urgent">'), 1)
+            self.assertIn("Reported by feed, scanner", body)
+            with db:
+                db.execute("UPDATE events SET ack=1")
+            self.assertEqual(overview(db)[0], [])
+            # The same finding again changes nothing, a higher severity brings it back.
+            core.record_snapshot(db, "scanner", [event("mac", correlation="shared")], BASE_TIME + 1)
+            self.assertEqual(overview(db)[0], [])
+            core.record_snapshot(db, "scanner", [event("mac", "critical", correlation="shared")], BASE_TIME + 2)
+            events, body = overview(db)
+            self.assertEqual([item["level"] for item in events], [40])
+            self.assertIn("Critical", body)
+            # A finding that disappeared and comes back is new again.
+            with db:
+                db.execute("UPDATE events SET ack=1")
+            core.record_snapshot(db, "scanner", [], BASE_TIME + 3)
+            core.record_snapshot(db, "scanner", [event("mac", correlation="shared")], BASE_TIME + 4)
+            self.assertEqual(len(overview(db)[0]), 1)
+
+    def test_an_unexpected_error_in_one_check_does_not_stop_the_others(self):
+        def receiver(source):
+            if source["name"] == "broken":
+                raise KeyError("surprise")
+            return [event("fine")]
+
+        sources = [{"name": "broken", "kind": "dns", "interval_minutes": 10, "failure_after_minutes": 120},
+                   {"name": "working", "kind": "dns", "interval_minutes": 10, "failure_after_minutes": 120}]
         with core.locked_state(self.directory) as db:
-            core.record_snapshot(db, "Defender", [event("mac", correlation="shared", detail="CONFIDENTIAL")], BASE_TIME)
-            core.record_snapshot(db, "Audit", [event("tenant", correlation="shared")], BASE_TIME)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME, sender=self.send), 1)
-            self.assertIn("Audit, Defender", self.deliveries[0][1])
-            self.assertNotIn("CONFIDENTIAL", self.deliveries[0][1])
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 1, sender=self.send), 0)
-            core.record_snapshot(db, "Third", [event("customer", correlation="shared")], BASE_TIME + 80)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 80, sender=self.send), 0)
-            core.record_snapshot(db, "Defender", [event("mac", "critical", correlation="shared")], BASE_TIME + 100)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 100, sender=self.send), 1)
-            self.assertIn("Critical", self.deliveries[-1][1])
+            self.assertEqual(core.poll(db, sources, BASE_TIME, force=True, receiver=receiver), ["broken"])
+            rows = {row["name"]: row["error"] for row in db.execute("SELECT name, error FROM sources")}
+            self.assertIn("Unexpected error in this check: KeyError", rows["broken"])
+            self.assertIsNone(rows["working"])
+            self.assertEqual(len(view(db, ["working"])[0]), 1)
 
     def test_failed_or_partial_scan_preserves_findings_and_warns_after_threshold(self):
         source = {"name": "packages", "interval_minutes": 10, "failure_after_minutes": 120}
@@ -69,37 +98,6 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT last_success FROM sources").fetchone()[0], BASE_TIME)
             core.poll(db, [source], BASE_TIME + 7300, force=True, receiver=lambda _source: [])
             self.assertEqual(db.execute("SELECT count(*) FROM events WHERE active=1").fetchone()[0], 0)
-
-    def test_email_failure_is_retried_and_resolved_issues_can_recur(self):
-        def fail(*args):
-            raise RuntimeError("Simulated SMTP failure.")
-
-        with core.locked_state(self.directory) as db:
-            core.record_snapshot(db, "Mac", [event("sensor")], BASE_TIME)
-            with self.assertRaises(RuntimeError):
-                core.notify(db, self.config, BASE_TIME, sender=fail)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 1, sender=self.send), 1)
-            core.record_snapshot(db, "Mac", [], BASE_TIME + 2)
-            core.record_snapshot(db, "Mac", [event("sensor")], BASE_TIME + 3)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 3, sender=self.send), 1)
-
-    def test_digest_quiet_until_due_and_low_stays_local(self):
-        with core.locked_state(self.directory) as db:
-            core.record_snapshot(db, "Scope", [event("middle", "medium"), event("low", "low")], BASE_TIME)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME, sender=self.send), 0)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 604799, sender=self.send), 0)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 604800, sender=self.send), 1)
-            self.assertIn("weekly summary", self.deliveries[0][0])
-            self.assertNotIn("Low", self.deliveries[0][1])
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 604801, sender=self.send), 0)
-
-    def test_audit_record_leaving_lookback_is_still_in_digest(self):
-        with core.locked_state(self.directory) as db:
-            core.notify(db, self.config, BASE_TIME, sender=self.send)
-            core.record_snapshot(db, "Audit", [event("consent", "medium")], BASE_TIME + 300)
-            core.record_snapshot(db, "Audit", [], BASE_TIME + 259500)
-            self.assertEqual(core.notify(db, self.config, BASE_TIME + 604800, sender=self.send), 1)
-            self.assertIn("no longer reported", self.deliveries[0][1])
 
     def test_local_notice_shows_each_urgent_incident_once_and_retries_after_failure(self):
         config = {"local_notify": True, "collectors": [{"name": "feed"}]}
@@ -131,7 +129,7 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("Quiet", str(shown))
 
     def test_package_stays_local_and_dependency_free(self):
-        """The design rule as a test: standard library only, no shell, no listening socket, no dependencies."""
+        """The design rule as a test: standard library only, no shell, no network client, no dependencies."""
         import ast
         import tomllib
         root = Path(__file__).resolve().parents[1]
@@ -147,6 +145,9 @@ class MonitorTests(unittest.TestCase):
                     names = [node.module]
                 for name in names:
                     self.assertIn(name.split(".")[0], sys.stdlib_module_names, f"{module.name} imports {name}")
+                    # No network client either: the package itself never opens a connection.
+                    self.assertNotIn(name.split(".")[0], {"socket", "ssl", "smtplib", "http", "ftplib", "asyncio"}, module.name)
+                    self.assertNotEqual(name, "urllib.request", module.name)
                 if isinstance(node, ast.keyword) and node.arg == "shell":
                     self.fail(f"{module.name} passes shell= to a subprocess")
                 if isinstance(node, ast.Attribute) and node.attr in {"listen", "bind", "serve_forever"}:
@@ -326,7 +327,10 @@ class MonitorTests(unittest.TestCase):
         text = switch_on()
         self.assertIn("Enabled.", text)
         document = json.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual([source["kind"] for source in document["collectors"]], ["event_file", "mac_inventory"])
+        self.assertEqual(
+            [source["kind"] for source in document["collectors"]],
+            ["mac_inventory", "open_ports", "background_items"],
+        )
         self.assertIs(document["local_notify"], True)
         plist = home / "Library" / "LaunchAgents" / "local.macwarden.plist"
         self.assertEqual(plist.stat().st_mode & 0o777, 0o600)
@@ -360,7 +364,7 @@ class MonitorTests(unittest.TestCase):
         # in front. What matters here is that the finished check is visible.
         self.assertIn("checked | image=", shown.splitlines()[0])
         self.assertIn("Open overview", shown)
-        self.assertIn("external-alerts: healthy", shown)
+        self.assertIn("background-items: healthy", shown)
 
         # "Full check" returns at once and leaves the work to a background run, visible as "checking".
         (state / "manual-done").unlink()
@@ -401,7 +405,7 @@ class MonitorTests(unittest.TestCase):
         from macwarden.setup import add_sources
         config = self.directory / "monitor.json"
         config.write_text(json.dumps({"version": 1, "state_dir": str(self.directory / "state"), "collectors": [
-            {"kind": "event_file", "name": "external-alerts", "path": str(self.directory / "x.ndjson")},
+            {"kind": "open_ports", "name": "open-ports"},
         ]}), encoding="utf-8")
         answers = {("company.example", "MX"): ["10 mail.company.example"], ("company.example", "NS"): []}
         added, skipped = add_sources(config, domains=["Company.Example.", "company.example"], lookup=lambda host, kind: answers[(host, kind)])
@@ -416,7 +420,7 @@ class MonitorTests(unittest.TestCase):
     def test_manual_check_waits_once_for_a_running_pass_and_clears_its_marker(self):
         from macwarden.__main__ import manual_check
         state = self.directory / "state"
-        config = {"collectors": [{"kind": "event_file", "name": "q", "interval_minutes": 15, "path": str(self.directory / "q")}]}
+        config = {"collectors": [{"kind": "open_ports", "name": "q", "interval_minutes": 15}]}
         waits = []
         with core.locked_state(state):
             with self.assertRaises(core.Busy):
@@ -424,68 +428,73 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(waits, [20])
         self.assertFalse((state / "manual-run").exists())
 
-    def test_removed_source_no_longer_appears_or_sends(self):
-        config = dict(self.config, collectors=[{"name": "active-source"}])
+    def test_removed_source_no_longer_appears(self):
         with core.locked_state(self.directory) as db:
             core.record_snapshot(db, "removed-source", [event("old")], BASE_TIME)
             core.record_snapshot(db, "Status/removed-source", [event("failure")], BASE_TIME)
             core.record_snapshot(db, "active-source", [event("new")], BASE_TIME)
             self.assertEqual(len(view(db, ["active-source"])[0]), 1)
             self.assertEqual(len(view(db, ["active-source"], show_all=True)[0]), 3)
-            self.assertEqual(core.notify(db, config, BASE_TIME, sender=self.send), 1)
-            self.assertNotIn("removed-source", self.deliveries[0][1])
 
-    def test_start_profile_and_native_staging_are_offline_and_do_not_overwrite_config(self):
+    def test_start_profile_and_staging_are_offline_and_do_not_overwrite_config(self):
+        from macwarden.setup import init_config, stage_agent
         state = self.directory / "Application Support" / "Macwarden"
         repository = self.directory / "project"
         repository.mkdir()
         lockfile = repository / "package-lock.json"
         lockfile.write_text("{}", encoding="utf-8")
         config = state / "monitor.json"
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            args = ["--config", str(config), "init", "--state-dir", str(state), "--repo", str(repository),
-                    "--lockfile", str(lockfile), "--homebrew"]
-            self.assertEqual(main(args), 0)
-            self.assertEqual(main(args), 2)
-            self.assertEqual(main(["--config", str(config), "stage-agent", "--no-notify"]), 0)
-            self.assertEqual(main(["--config", str(config), "stage-agent", "--no-notify"]), 0)
+        init_config(config, state, repositories=[str(repository)], lockfiles=[str(lockfile)], homebrew=True)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            init_config(config, state)
+        self.assertEqual(stage_agent(config, state, preview=True), stage_agent(config, state, preview=True))
         document = json.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual([source["kind"] for source in document["collectors"]], ["event_file", "osv", "gitleaks", "homebrew"])
-        self.assertEqual((state / "external-alerts.ndjson").stat().st_mode & 0o777, 0o600)
+        self.assertEqual([source["kind"] for source in document["collectors"]], ["osv", "gitleaks", "homebrew"])
         agent = plistlib.loads((state / "local.macwarden.plist").read_bytes())
         runtime = Path(agent["WorkingDirectory"])
         self.assertTrue((runtime / "macwarden" / "__main__.py").is_file())
         self.assertIn("--no-notify", agent["ProgramArguments"])
         self.assertIn(str(state / "status.html"), agent["ProgramArguments"])
-
-    def test_cli_ingest_run_report_ack_and_agent_template(self):
-        events = self.directory / "service.ndjson"
-        config = self.directory / "monitor.json"
-        report = self.directory / "report.html"
-        state = self.directory / "state"
-        config.write_text(json.dumps({
-            "version": 1, "state_dir": str(state),
-            "collectors": [{"kind": "event_file", "name": "feed", "path": str(events)}],
-        }), encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()):
-            for command in [
-                ["ingest", "feed", "canary", "sample-001", "--occurred-at", "2026-12-01T10:00:00Z"],
-                ["ingest", "feed", "canary", "sample-001"],
-                ["run", "--force", "--no-notify", "--html", str(report)],
-            ]:
-                self.assertEqual(main(["--config", str(config), *command]), 0)
-            body = report.read_text(encoding="utf-8")
-            self.assertEqual(body.count("Security canary was triggered"), 1)
-            self.assertIn("2026-12-01T10:00:00+00:00", body)
-            self.assertNotIn("sample-001", body)
-            self.assertEqual(main(["--config", str(config), "ack", "1"]), 0)
-            self.assertEqual(main(["--config", str(config), "report", str(report)]), 0)
-            self.assertNotIn("Security canary was triggered", report.read_text(encoding="utf-8"))
-        with plist_capture() as output:
-            self.assertEqual(main(["--config", str(config), "launchd"]), 0)
-            agent = plistlib.loads(output.getvalue())
-        self.assertIn(str(config.resolve()), agent["ProgramArguments"])
+        self.assertIn(str(config), agent["ProgramArguments"])
         self.assertNotIn("EnvironmentVariables", agent)
+        # A changed program copy is noticed the next time the service is prepared.
+        (runtime / "macwarden" / "core.py").write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "was modified"):
+            stage_agent(config, state)
+
+    def test_cli_run_and_ack_refresh_the_overview_and_enable_drops_retired_sources(self):
+        from macwarden.setup import drop_retired
+        agents = self.directory / "LaunchAgents"
+        agents.mkdir()
+        config = self.directory / "monitor.json"
+        state = self.directory / "state"
+        report = state / "status.html"
+        document = {
+            "version": 1, "state_dir": str(state),
+            "collectors": [{"kind": "background_items", "name": "items", "folders": [str(agents)]}],
+        }
+        config.write_text(json.dumps(document), encoding="utf-8")
+        run = ["--config", str(config), "run", "--force", "--no-notify", "--html", str(report)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(main(run), 0)
+            (agents / "com.unknown.helper.plist").write_bytes(plistlib.dumps({"Label": "com.unknown.helper", "Program": "/private/tmp/x"}))
+            self.assertEqual(main(run), 0)
+            body = report.read_text(encoding="utf-8")
+            self.assertEqual(body.count("New background item"), 1)
+            self.assertIn("com.unknown.helper starts /private/tmp/x", body)
+            self.assertEqual(main(["--config", str(config), "ack", "1"]), 0)
+            # Acknowledging rewrites the overview and the state file for the menu bar right away.
+            self.assertNotIn("New background item", report.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads((state / "status.json").read_text(encoding="utf-8"))["routine"], 0)
+            self.assertEqual(main(["--config", str(config), "ack", "99"]), 2)
+            # A source kind from an earlier version stops every command with a hint, and "enable" removes it.
+            document["collectors"].append({"kind": "event_file", "name": "external-alerts", "path": "/x"})
+            config.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(main(["--config", str(config), "status"]), 2)
+            self.assertIn("no longer exists. Run: macwarden enable", errors.getvalue())
+            self.assertEqual(drop_retired(config), ["external-alerts"])
+            self.assertEqual(drop_retired(config), [])
+            self.assertEqual(main(["--config", str(config), "status"]), 0)
 
 
 class FakeSystem:
@@ -532,51 +541,74 @@ class FakeSystem:
         return subprocess.CompletedProcess(command, code, output + "\n" if output else "", "")
 
 
-@contextlib.contextmanager
-def plist_capture():
-    raw = io.BytesIO()
-    text = io.TextIOWrapper(raw)
-    try:
-        with contextlib.redirect_stdout(text):
-            yield raw
-    finally:
-        text.detach()
-
-
 class SourceTests(unittest.TestCase):
-    def test_graph_uses_incident_id_and_does_not_store_remote_display_text(self):
-        config = {
-            "kind": "microsoft_defender", "tenant_id": "00000000-0000-0000-0000-000000000001"
-        }
-        with patch.object(microsoft, "_graph_items", return_value=[
-            {"id": "43", "status": "active", "severity": "high", "displayName": "RAWCONTENT"},
-            {"id": "44", "status": "resolved", "severity": "high"},
-        ]):
-            found = microsoft.collect(config)
-        self.assertEqual(len(found), 1)
-        self.assertNotIn("RAWCONTENT", str(found))
-        self.assertIn("/incident2/43/overview", found[0]["url"])
-        self.assertIn("?tid=" + config["tenant_id"], found[0]["url"])
+    def test_open_ports_reports_what_other_machines_can_reach(self):
+        from macwarden import system
+        output = (
+            "COMMAND     PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "rapportd    612 me     8u  IPv4 0x1      0t0  TCP *:57809 (LISTEN)\n"
+            "rapportd    612 me     9u  IPv6 0x2      0t0  TCP *:57809 (LISTEN)\n"
+            "ControlCenter 640 me  10u  IPv4 0x3      0t0  TCP *:7000 (LISTEN)\n"
+            "node       9001 me    21u  IPv6 0x4      0t0  TCP [::1]:4321 (LISTEN)\n"
+            "Code\\x20He 7001 me    30u  IPv4 0x5      0t0  TCP 127.0.0.1:51234 (LISTEN)\n"
+            "python3.1  7002 me     3u  IPv4 0x6      0t0  TCP 192.0.2.5:8000 (LISTEN)\n"
+            "ssh        7003 me     3u  IPv4 0x7      0t0  TCP 192.0.2.5:22->198.51.100.7:5 (ESTABLISHED)\n"
+        )
+        self.assertEqual(system.listening(output), [("ControlCenter", "7000"), ("python3.1", "8000"), ("rapportd", "a changing port")])
+        answer = subprocess.CompletedProcess([], 0, output.encode(), b"")
+        with patch.object(system.subprocess, "run", return_value=answer) as run:
+            found = system.collect({"kind": "open_ports"})
+        self.assertEqual(run.call_args.args[0][:3], ["/usr/sbin/lsof", "+c", "0"])
+        self.assertEqual([item["key"] for item in found], ["ControlCenter:7000", "python3.1:8000", "rapportd:a changing port"])
+        self.assertIn("AirPlay Receiver", found[0]["detail"])
+        self.assertTrue(found[1]["detail"].endswith("on all network interfaces."))
+        self.assertIn("port 7000 on all network interfaces", found[0]["detail"])
+        with patch.object(system.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"")):
+            self.assertEqual(system.collect({"kind": "open_ports"}), [])
+        with patch.object(system.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, b"", b"x")):
+            with self.assertRaises(RuntimeError):
+                system.collect({"kind": "open_ports"})
 
-    def test_https_drift_and_exact_advisory_version(self):
-        with patch.object(external, "_download", return_value=b"other"):
-            found = external.collect({
-                "kind": "website", "url": "https://company.example/release.txt", "expected_sha256": "0" * 64
-            })
-        self.assertEqual(found[0]["severity"], "high")
-        self.assertNotIn("other", str(found))
+    def test_background_items_report_only_what_was_added_or_changed_since_the_first_run(self):
+        from macwarden import system
         with tempfile.TemporaryDirectory() as location:
-            inventory, advisories = Path(location) / "inventory.json", Path(location) / "advisories.ndjson"
-            inventory.write_text('[{"kind":"vscode","id":"Example.Extension","version":"1.0.1"}]')
-            advisories.write_text(
-                '{"id":"miss","kind":"vscode","tool_id":"example.extension","version":"1.0.0"}\n'
-                '{"id":"hit","kind":"vscode","tool_id":"example.extension","version":"1.0.1"}\n'
-            )
-            findings = external.collect({
-                "kind": "advisory_inventory", "inventory_path": str(inventory), "advisories_path": str(advisories)
-            })
-        self.assertEqual(len(findings), 1)
-        self.assertIn("1.0.1", findings[0]["detail"])
+            agents, state = Path(location) / "LaunchAgents", Path(location) / "state"
+            agents.mkdir()
+            state.mkdir()
+            source = {"kind": "background_items", "name": "background-items", "folders": [str(agents), str(agents / "missing")],
+                      "_state_dir": str(state)}
+
+            def item(name, program):
+                (agents / f"{name}.plist").write_bytes(plistlib.dumps({"Label": name, "ProgramArguments": [program, "--run"]}))
+
+            item("com.example.updater", "/Applications/Example.app/Contents/MacOS/updater")
+            self.assertEqual(system.collect(source), [])
+            self.assertEqual(system.collect(source), [])
+            item("com.unknown.helper", "/private/tmp/.hidden/helper")
+            found = system.collect(source)
+            self.assertEqual([entry["title"] for entry in found], ["New background item"])
+            self.assertIn("com.unknown.helper starts /private/tmp/.hidden/helper", found[0]["detail"])
+            # It stays reported until the user acknowledges it; a later change is a finding of its own.
+            self.assertEqual(system.collect(source), found)
+            item("com.example.updater", "/tmp/replaced")
+            (agents / "broken.plist").write_text("not a plist", encoding="utf-8")
+            (agents / "cut-off.plist").write_text('<?xml version="1.0"?><plist version="1.0"><dict><key>Label', encoding="utf-8")
+            (agents / "list.plist").write_bytes(plistlib.dumps(["not", "a", "dictionary"]))
+            titles = sorted(entry["title"] for entry in system.collect(source))
+            self.assertEqual(titles, ["Background item changed"] + ["New background item"] * 4)
+            # A file that cannot be parsed is still fingerprinted, so changing it is noticed.
+            before = {entry["key"] for entry in system.collect(source)}
+            (agents / "broken.plist").write_text("still not a plist", encoding="utf-8")
+            self.assertEqual(len(before ^ {entry["key"] for entry in system.collect(source)}), 2)
+            (agents / "com.unknown.helper.plist").unlink()
+            self.assertEqual(len(system.collect(source)), 4)
+            # Macwarden's own service file changes with every update. "enable" records it, so it is not reported.
+            item("local.macwarden", "/data/runtime/1/bin/macwarden")
+            self.assertEqual(len(system.collect(source)), 5)
+            system.accept_own_item(source, agents / "local.macwarden.plist")
+            self.assertEqual(len(system.collect(source)), 4)
+            item("local.macwarden", "/somewhere/else")
+            self.assertEqual(len(system.collect(source)), 5)
 
     def test_homebrew_skipped_formulae_are_tolerated_only_on_request(self):
         def report(**fields):

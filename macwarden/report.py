@@ -230,14 +230,10 @@ def routine_rows(events):
 
 
 SUBJECTS = {
-    "event_file": "Alerts you enter by hand",
     "mac_inventory": "Installed apps and command line tools on this Mac",
     "homebrew": "Known vulnerabilities in Homebrew packages",
-    "mac_defender_health": "State of the Defender sensor on this Mac",
-    "microsoft_defender": "Defender incidents in the Microsoft 365 tenant",
-    "entra_audit": "Role and app changes in the Microsoft 365 tenant",
-    "entra_risk": "Risky users in the Microsoft 365 tenant",
-    "advisory_inventory": "Malware reports for extensions, MCP servers and casks",
+    "open_ports": "Programs that accept connections from the network",
+    "background_items": "New or changed programs that start by themselves",
 }
 
 
@@ -246,8 +242,6 @@ def subject(collector):
     kind = collector.get("kind")
     if kind == "dns":
         return f'{collector.get("record_type", "DNS")} records of the domain {collector.get("hostname", "")}'
-    if kind == "website":
-        return f'Content of {urlsplit(str(collector.get("url", ""))).hostname or "the website"}'
     if kind == "gitleaks":
         return f'Credentials in the Git history of {Path(str(collector.get("path", ""))).name}'
     if kind == "osv":
@@ -291,7 +285,11 @@ def source_rows(sources, collectors=None, now=None, open_counts=None):
     known = {item.get("name"): item for item in collectors or []}
     open_counts = open_counts or {}
     tiles = []
-    for source in sources:
+    # What needs attention comes first: failed sources, then those with open findings, then the rest as configured.
+    ranked = sorted(sources, key=lambda item: (
+        0 if item["error"] else 1 if open_counts.get(item["name"]) else 2, -open_counts.get(item["name"], 0),
+    ))
+    for source in ranked:
         if source["error"]:
             status, state = "Failed", "error"
         elif source["last_success"] is None:

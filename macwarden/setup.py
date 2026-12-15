@@ -9,7 +9,6 @@ import plistlib
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -38,9 +37,7 @@ def init_config(path, state, *, repositories=(), lockfiles=(), homebrew=False):
         raise ValueError("At least one Git path is not a directory.")
     if not all(item.is_file() for item in lockfiles):
         raise ValueError("At least one of the given lockfiles is missing.")
-    collectors = [
-        {"kind": "event_file", "name": "external-alerts", "path": str(state / "external-alerts.ndjson"), "interval_minutes": 15},
-    ]
+    collectors = []
     if lockfiles:
         collectors.append({
             "kind": "osv", "name": "packages", "interval_minutes": 1440, "offline": True, "refresh_db": True,
@@ -51,17 +48,24 @@ def init_config(path, state, *, repositories=(), lockfiles=(), homebrew=False):
     if homebrew:
         collectors.append({"kind": "homebrew", "name": "homebrew", "interval_minutes": 1440})
     prepare_state(state)
-    spool = state / "external-alerts.ndjson"
-    try:
-        with spool.open("xb"):
-            pass
-    except FileExistsError:
-        info = spool.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("The existing event file must belong to you and have mode 600.") from None
     content = json.dumps({"version": 1, "state_dir": str(state), "collectors": collectors}, indent=2)
     with path.open("x", encoding="utf-8") as file:
         file.write(content + "\n")
+
+
+def drop_retired(config_path):
+    """Removes sources whose kind no longer exists. Returns their names."""
+    from .core import RETIRED_KINDS
+
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    sources = document.get("collectors")
+    if not isinstance(sources, list):
+        return []
+    gone = [source for source in sources if isinstance(source, dict) and source.get("kind") in RETIRED_KINDS]
+    if gone:
+        document["collectors"] = [source for source in sources if source not in gone]
+        write_private_json(config_path, document)
+    return [str(source.get("name")) for source in gone]
 
 
 def add_local_checks(config_path, *, homebrew=False, verify_apps=()):
@@ -75,6 +79,10 @@ def add_local_checks(config_path, *, homebrew=False, verify_apps=()):
             "kind": "mac_inventory", "name": "mac-apps-cli", "interval_minutes": 1440,
             "verify_apps": list(dict.fromkeys(verify_apps)),
         })
+    if "open_ports" not in kinds:
+        additions.append({"kind": "open_ports", "name": "open-ports", "interval_minutes": 15})
+    if "background_items" not in kinds:
+        additions.append({"kind": "background_items", "name": "background-items", "interval_minutes": 15})
     if homebrew and "homebrew" not in kinds:
         additions.append({"kind": "homebrew", "name": "homebrew", "interval_minutes": 1440, "timeout_seconds": 240})
     if len(sources) + len(additions) > 64 or names.intersection(source["name"] for source in additions):
@@ -300,7 +308,7 @@ def installed_plist(home=None):
     return Path(home or Path.home()) / "Library" / "LaunchAgents" / f"{AGENT_NAME}.plist"
 
 
-def load_agent(config, state, *, preview=False, home=None, run=system, pause=time.sleep):
+def load_agent(config, state, *, preview=False, home=None, run=system, pause=time.sleep, written=None):
     """Prepares the runtime copy, installs the plist and loads the agent for this login session."""
     target = installed_plist(home)
     if target.is_symlink():
@@ -318,6 +326,9 @@ def load_agent(config, state, *, preview=False, home=None, run=system, pause=tim
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
+    if written:
+        # Called before the service starts, so its first run already sees the new file as known.
+        written(target)
     answer = None
     for _ in range(3):
         answer = run(["/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", str(target)])
@@ -348,43 +359,28 @@ def _check_path(value, needs_directory):
 
 
 def local_check(config, state):
-    """Checks local prerequisites and marks external paths that are still untested."""
-    tools = {"mac_defender_health": "mdatp", "osv": "osv-scanner", "gitleaks": "gitleaks", "homebrew": "brew", "dns": "dig"}
+    """Checks local prerequisites and marks what only a real run can confirm."""
+    tools = {"osv": "osv-scanner", "gitleaks": "gitleaks", "homebrew": "brew", "dns": "dig"}
     checks = []
     for source in config["collectors"]:
         kind, name = source["kind"], source["name"]
         if kind in tools:
-            executable = source.get("binary", source.get("executable", tools[kind]))
+            executable = source.get("executable", tools[kind])
             if not isinstance(executable, str) or not shutil.which(executable, path=TOOL_PATH):
                 checks.append((name, False, f"{tools[kind]} not found."))
                 continue
         required = {
             "gitleaks": ((source.get("path"), True),),
-            "event_file": ((source.get("path"), False),),
-            "advisory_inventory": ((source.get("inventory_path"), False), (source.get("advisories_path"), False)),
         }.get(kind, ())
         if kind == "osv":
             paths = source.get("lockfiles")
             required = [(path, False) for path in paths] if isinstance(paths, list) and paths else [(None, False)]
         if not all(_check_path(value, directory) for value, directory in required):
             checks.append((name, False, "At least one configured path is missing or not readable."))
-        elif kind in {"microsoft_defender", "entra_risk", "entra_audit"}:
-            has_reference = (
-                isinstance(source.get("secret_keychain_service"), str) and bool(source["secret_keychain_service"].strip())
-            ) or bool(os.environ.get(str(source.get("secret_env", "MACWARDEN_GRAPH_SECRET"))))
-            checks.append((name, None if has_reference else False, "Check Graph access in a live test."
-                           if has_reference else "Reference to the application secret is not available."))
-        elif kind == "event_file":
-            checks.append((name, None, "Hand-over file present. Confirm external senders in a test."))
-        elif kind in {"dns", "website"}:
+        elif kind == "dns":
             checks.append((name, None, "Check expected values and reachability with a regular run."))
         else:
             checks.append((name, True, "Local prerequisites present."))
-    smtp = config.get("smtp")
-    if smtp:
-        checks.append(("Email", None, "Configured. Check delivery with smtp-test."))
-    else:
-        checks.append(("Email", None, "Local operation. No SMTP configured."))
     if sys.platform == "darwin":
         try:
             service = subprocess.run(

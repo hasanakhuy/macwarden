@@ -15,14 +15,14 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 | Area | What Macwarden checks | Needs |
 |---|---|---|
 | Installed software | Apps and command line tools on this Mac, write permissions on tool paths, signatures of apps you name | nothing extra |
+| Open ports | Programs that accept connections from other devices; you approve each one once | nothing extra |
+| Background items | Programs newly set up to start by themselves, or changed since the first run | nothing extra |
 | Homebrew packages | Known vulnerabilities in installed formulae | Homebrew |
 | Project dependencies | Known vulnerabilities and known malicious versions in lockfiles you name | OSV-Scanner |
 | Source code | Credentials in the Git history of repositories you name | Gitleaks |
-| Domain and website | Changes to MX and NS records, changes to a file on your website | nothing extra |
-| Microsoft 365 | Defender incidents, role and app changes, risky users in your own tenant | an app registration |
-| Anything else | Alerts you enter by hand, for example from antivirus software | nothing extra |
+| Domain | Changes to the MX and NS records of domains you name | nothing extra |
 
-Not covered: real-time protection, blocking or removing malware, network traffic, browser extensions, other devices. Macwarden runs its checks every 15 minutes and reports; it is one layer next to system updates and antivirus software, not a replacement for them.
+Not covered: real-time protection, blocking or removing malware, outgoing network traffic, browser extensions, cloud accounts, other devices. Watching or blocking what leaves your Mac needs a system extension with elevated rights, which is exactly what Macwarden avoids; an outbound firewall such as LuLu or Little Snitch does that job. Macwarden runs its checks every 15 minutes and reports; it is one layer next to system updates and antivirus software, not a replacement for them.
 
 ## Design principles
 
@@ -33,7 +33,8 @@ A security tool should not itself be something to worry about. Macwarden is buil
 - **Few tools.** Macwarden starts only programs that ship with macOS, each by its absolute path. The scanners (Homebrew, OSV-Scanner, Gitleaks) and the menu bar host (SwiftBar) are optional, installed by you and used only if you switch the matching check on.
 - **No open port.** Nothing listens on the network. The overview is a static file without scripts, opened straight from disk.
 - **Read-only, no privileges.** No administrator rights, no system extension, no changes to your system. Macwarden reports; it does not block or delete.
-- **Small and readable.** A few thousand lines of Python in ten modules, so the code can be read before it is trusted.
+- **Small and readable.** About three thousand lines of Python, so the code can be read before it is trusted.
+- **No credentials.** Macwarden holds no passwords, tokens or API keys and never asks for one.
 
 ## Switching it on
 
@@ -52,7 +53,7 @@ Replace `hasanakhuy/macwarden` with the address of this repository. `enable` doe
 3. If [SwiftBar](https://github.com/swiftbar/SwiftBar) is installed, it sets up the shield in the menu bar.
 4. It waits for the first report and opens the overview.
 
-Without further options Macwarden checks the installed apps and command line tools and, if present, the Homebrew packages. Add your own repositories and domains right away:
+Without further options Macwarden checks the installed apps and command line tools, open ports, background items and, if present, the Homebrew packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
 
 ```sh
 brew install gitleaks osv-scanner
@@ -84,9 +85,8 @@ After updating Macwarden, run `macwarden enable` once. The background service wo
 ## What happens on your Mac
 
 - **Files.** Configuration, history, overview and logs live in `~/Library/Application Support/Macwarden`, readable only by your user account. The service is defined in `~/Library/LaunchAgents/local.macwarden.plist`. In System Settings → General → Login Items & Extensions it appears as `macwarden` with its shield icon.
-- **Network.** Macwarden itself sends no usage data. Network access comes only from the sources you switch on: Homebrew and OSV-Scanner download public vulnerability databases, `dig` asks your DNS resolver, the Microsoft sources talk to Microsoft Graph, the optional mail delivery talks to your SMTP service.
-- **Credentials.** The configuration holds no secrets. App secrets and SMTP passwords come from the macOS keychain or an environment variable.
-- **Limits.** While the Mac sleeps or is switched off, nothing is checked or reported. The notification appears only on this Mac. For alerts on the go there is the optional mail delivery.
+- **Network.** Macwarden itself opens no network connection. Two of the tools it starts do: Homebrew and OSV-Scanner download public vulnerability databases, and `dig` asks your DNS resolver.
+- **Limits.** While the Mac sleeps or is switched off, nothing is checked or reported. Notifications appear only on this Mac.
 
 To remove it completely:
 
@@ -110,7 +110,7 @@ python3 -m unittest discover -s tests
 
 ## More
 
-The [reference](docs/reference.md) covers every kind of source (Microsoft 365, websites, external alerts, tool inventories), mail delivery, setting up the background service by hand and the alerting rules.
+The [reference](docs/reference.md) covers the configuration file, every kind of source, how findings and acknowledging work, and all commands.
 
 ## Contributing
 

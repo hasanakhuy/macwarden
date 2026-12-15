@@ -1,13 +1,15 @@
 {
   "version": 1,
   "state_dir": "~/Library/Application Support/Macwarden",
-  "digest_interval_hours": 168,
-  "correlation_window_hours": 24,
   "collectors": [
     {
-      "kind": "event_file",
-      "name": "external-alerts",
-      "path": "~/Library/Application Support/Macwarden/external-alerts.ndjson",
+      "kind": "open_ports",
+      "name": "open-ports",
+      "interval_minutes": 15
+    },
+    {
+      "kind": "background_items",
+      "name": "background-items",
       "interval_minutes": 15
     }
   ]

@@ -2,6 +2,31 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.2.0 - 2026-12-15
+
+Smaller on purpose. Everything that handled credentials or spoke to remote services is gone, about a fifth of the code.
+
+### Removed
+
+- The Microsoft 365 sources (`microsoft_defender`, `entra_audit`, `entra_risk`, `mac_defender_health`).
+- Mail delivery over SMTP and the weekly digest.
+- The `website`, `advisory_inventory` and `event_file` sources. Macwarden now reports only what it checks itself.
+- The commands `init`, `add-local-checks`, `inventory`, `stage-agent`, `launchd`, `report`, `smtp-test` and `ingest`. `enable` covers what the setup commands did.
+
+After updating, run `macwarden enable`. It removes sources of these kinds from an existing configuration and tells you which.
+
+### Added
+
+- `open_ports`: programs that accept connections from other devices. Each one is approved once by acknowledging it.
+- `background_items`: LaunchAgents and LaunchDaemons added or changed since the first run.
+- `macwarden enable --defaults` adds standard checks to an existing configuration.
+
+### Changed
+
+- `macwarden ack` updates the overview and the menu bar at once.
+- Tiles in the overview are sorted: failed sources first, then sources with open findings.
+- A test now also forbids network clients in the package.
+
 ## 0.1.4 - 2026-12-15
 
 - Full check from the menu now starts in the background and shows "checking" right away.

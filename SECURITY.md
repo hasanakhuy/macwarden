@@ -18,7 +18,7 @@ Include the version (`macwarden --version`), your macOS version and the steps to
 
 - It reads and reports. It does not block, quarantine or remove anything, and it is not a replacement for antivirus or endpoint protection.
 - It runs as your user, without administrator rights, and listens on no network port. The overview is a static local file without scripts.
-- It stores no secrets in its configuration. Credentials for optional sources come from the macOS keychain or an environment variable.
+- It holds no credentials. There is no password, token or API key anywhere in its configuration or code paths.
 - It runs the scanners you configure (Homebrew, OSV-Scanner, Gitleaks) with a reduced environment and only on the paths you name. Their findings are as good as those tools and their databases.
 - While the Mac sleeps or is switched off, nothing is checked.
 
@@ -34,10 +34,10 @@ Programs it starts, all part of macOS and called by absolute path with a reduced
 | `/usr/bin/osascript` | show a notification, set the icon of the start script |
 | `/usr/bin/open` | open the overview, start SwiftBar |
 | `/usr/bin/defaults`, `/usr/bin/pgrep` | read SwiftBar's plugin folder, see whether it runs |
-| `/usr/bin/security` | read a secret from the keychain, only for sources that need one |
 | `/usr/bin/codesign` | verify the signature of apps you name |
 | `/usr/bin/dig` | DNS checks |
+| `/usr/sbin/lsof` | list listening network ports |
 
-Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`, `mdatp`. A scanner is not started if its program file is writable by others or belongs to another user.
+Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`. A scanner is not started if its program file is writable by others or belongs to another user.
 
-Outgoing connections, only when the matching source is configured: the public OSV database (through Homebrew and OSV-Scanner), your DNS resolver, Microsoft Graph, the website you name, your SMTP server. Redirects are not followed and TLS certificates are always verified.
+Macwarden's own code opens no network connection. Outgoing connections come only from tools it starts for a configured source: Homebrew and OSV-Scanner fetch the public OSV database, `dig` asks your DNS resolver.
