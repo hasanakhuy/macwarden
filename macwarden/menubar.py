@@ -9,9 +9,11 @@ import stat
 import time
 from pathlib import Path
 
+from ._icons import IMAGES
+
 PLUGIN_FILE = "macwarden.15s.sh"
 SWIFTBAR_ID = "com.ameba.SwiftBar"
-RED, AMBER, GREEN, GREY = "#d0342c,#ff6b5e", "#b37400,#f0c060", "#1f8f5f,#5fd39f", "#8e8e93"
+RED, AMBER, GREY = "#d0342c,#ff6b5e", "#b37400,#f0c060", "#8e8e93"
 STALE_AFTER = 45 * 60
 LABELS = {"ok": "healthy", "waiting": "not checked yet", "error": "failed"}
 HEADER = """#!/bin/bash
@@ -44,6 +46,11 @@ def line(text, **options):
     return f"{clean(text)} | {extras}" if extras else clean(text)
 
 
+def shield(state, text=""):
+    """The title line: the Macwarden shield in the colour of the state, optionally followed by a count."""
+    return line(text, image=IMAGES[state])
+
+
 def actions(report, launcher):
     lines = ["---"]
     if report.is_file():
@@ -66,7 +73,7 @@ def render(state, launcher=None, now=None):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         return "\n".join([
-            line(":shield.slash:", sfcolor=GREY), "---", line("No report yet."), *actions(report, launcher),
+            shield("stale"), "---", line("No report yet."), *actions(report, launcher),
         ]) + "\n"
 
     try:
@@ -79,13 +86,13 @@ def render(state, launcher=None, now=None):
     if running:
         lines = [line(":arrow.triangle.2.circlepath:", sfcolor=GREY)]
     elif urgent:
-        lines = [line(f":exclamationmark.shield.fill: {urgent}", sfcolor=RED, color=RED)]
+        lines = [shield("alarm", str(urgent))]
     elif stale:
-        lines = [line(":shield.slash:", sfcolor=GREY)]
+        lines = [shield("stale")]
     elif failed:
-        lines = [line(":exclamationmark.shield.fill:", sfcolor=AMBER)]
+        lines = [shield("warn")]
     else:
-        lines = [line(":checkmark.shield.fill:", sfcolor=GREEN)]
+        lines = [shield("ok")]
 
     lines.append("---")
     if running:

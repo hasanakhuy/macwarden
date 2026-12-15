@@ -201,7 +201,12 @@ class MonitorTests(unittest.TestCase):
         state = self.directory / "state"
         state.mkdir()
         launcher = "/tmp/Plugin Folder/macwarden.15s.sh"
-        self.assertIn(":shield.slash:", menubar.render(state, launcher).splitlines()[0])
+        from macwarden._icons import IMAGES
+
+        def title(output):
+            return output.splitlines()[0]
+
+        self.assertEqual(title(menubar.render(state, launcher)), f' | image="{IMAGES["stale"]}"')
         now = int(time.time())
         collectors = [{"kind": "dns", "name": "domain-mx", "interval_minutes": 60, "hostname": "company.example", "record_type": "MX"}]
         with core.locked_state(self.directory / "menu") as db:
@@ -215,12 +220,13 @@ class MonitorTests(unittest.TestCase):
             events, sources = view(db, ["domain-mx"])
             write_status(state / "status.json", events, sources, now, collectors=collectors)
             alarm = menubar.render(state, launcher, now)
-        self.assertIn(":checkmark.shield.fill:", calm.splitlines()[0])
+        self.assertEqual(title(calm), f' | image="{IMAGES["ok"]}"')
         self.assertIn("domain-mx: healthy", calm)
         self.assertIn("MX records of the domain company.example. Hourly", calm)
         self.assertIn(f'Quick check | bash="{launcher}" param1="quick" terminal="false" refresh="true"', calm)
         self.assertIn(f'Full check | bash="{launcher}" param1="full"', calm)
-        self.assertIn(":exclamationmark.shield.fill: 1", alarm.splitlines()[0])
+        self.assertEqual(title(alarm), f'1 | image="{IMAGES["alarm"]}"')
+        self.assertEqual(len(set(IMAGES.values())), 4)
         self.assertIn("High: DNS / differs (domain-mx)", alarm)
         self.assertEqual(sum(text.count("|") > 1 for text in alarm.splitlines()), 0)
         self.assertIn("Is the agent still running?", menubar.render(state, launcher, now + 3600))
@@ -279,7 +285,7 @@ class MonitorTests(unittest.TestCase):
         # The generated launcher really runs: first the display, then an immediate check, then the display again.
         (state / "status.json").unlink()
         shown = subprocess.run(["/bin/bash", str(plugin)], capture_output=True, text=True, check=True).stdout
-        self.assertIn(":shield.slash:", shown.splitlines()[0])
+        self.assertIn(" | image=", shown.splitlines()[0])
         self.assertIn(f'bash="{plugin}" param1="quick"', shown)
         subprocess.run(["/bin/bash", str(plugin), "quick"], capture_output=True, text=True, check=False)
         self.assertTrue((state / "status.html").is_file())
