@@ -2,11 +2,27 @@
 
 # Macwarden
 
+[![Tests](https://github.com/hasanakhuy/macwarden/actions/workflows/tests.yml/badge.svg)](https://github.com/hasanakhuy/macwarden/actions/workflows/tests.yml)
+
 A local security monitor for the Mac. It runs in the background and checks whether installed programs and packages have known vulnerabilities, whether credentials sit in your repositories and whether the DNS records of your domain have changed. It shows the state as an overview in the browser and as a shield in the menu bar. An urgent incident triggers a macOS notification that names the first thing to do.
 
 Macwarden only reads. It changes nothing on your system, needs no administrator rights and no account, and all data stays in your user folder. It does not replace antivirus software: detection comes from the connected checks, Macwarden brings the results together and tells you what to do first.
 
 ![Overview with sample data](docs/overview.png)
+
+## What it covers
+
+| Area | What Macwarden checks | Needs |
+|---|---|---|
+| Installed software | Apps and command line tools on this Mac, write permissions on tool paths, signatures of apps you name | nothing extra |
+| Homebrew packages | Known vulnerabilities in installed formulae | Homebrew |
+| Project dependencies | Known vulnerabilities and known malicious versions in lockfiles you name | OSV-Scanner |
+| Source code | Credentials in the Git history of repositories you name | Gitleaks |
+| Domain and website | Changes to MX and NS records, changes to a file on your website | nothing extra |
+| Microsoft 365 | Defender incidents, role and app changes, risky users in your own tenant | an app registration |
+| Anything else | Alerts you enter by hand, for example from antivirus software | nothing extra |
+
+Not covered: real-time protection, blocking or removing malware, network traffic, browser extensions, other devices. Macwarden runs its checks every 15 minutes and reports; it is one layer next to system updates and antivirus software, not a replacement for them.
 
 ## Design principles
 
@@ -21,7 +37,7 @@ A security tool should not itself be something to worry about. Macwarden is buil
 
 ## Switching it on
 
-You need macOS with Python 3.11 or newer. Macwarden itself uses only the standard library.
+You need macOS with Python 3.11 or newer. Macwarden itself uses only the standard library. So far it has been used on a current macOS release on Apple silicon; older releases are untested. The tests also run on GitHub's macOS and Linux machines.
 
 ```sh
 brew install pipx
@@ -98,14 +114,7 @@ The [reference](docs/reference.md) covers every kind of source (Microsoft 365, w
 
 ## Contributing
 
-```sh
-python3 -m unittest discover -s tests
-python3 tools/check_publish.py
-```
-
-The second command looks for user paths, email addresses, private network addresses, identifiers and keys in every file Git would add. Your own search terms such as name or company go line by line into `.private-patterns`, which Git ignores. With `--history` it also checks earlier revisions and the author details.
-
-Please report vulnerabilities in Macwarden itself privately, see [SECURITY.md](SECURITY.md).
+Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities in Macwarden itself privately, see [SECURITY.md](SECURITY.md). Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Licence and notices
 
