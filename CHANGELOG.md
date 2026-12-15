@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- The menu bar and the overview now count open items the same way.
+- The menu no longer repeats the number of items when nothing is urgent.
+
 ## 0.1.0
 
 First public version.

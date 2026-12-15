@@ -112,8 +112,9 @@ def render(state, launcher=None, now=None):
             text = f'{item.get("level", "")}: {item.get("title", "")} ({item.get("source", "")})'
             lines.append(line(text, href=report.as_uri(), color=RED) if report.is_file() else line(text, color=RED))
     routine = status.get("routine", 0)
-    if routine:
-        lines.append(line(f"{routine} more finding(s) without urgency"))
+    if routine and urgent:
+        # Without urgent incidents the headline already carries this number.
+        lines.append(line(f"{routine} more item(s) without urgency"))
 
     lines.extend(actions(report, launcher))
     lines.extend(["---", line("What is checked")])

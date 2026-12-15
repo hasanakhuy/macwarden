@@ -1,3 +1,3 @@
 """Local, read-only security monitoring for a Mac."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

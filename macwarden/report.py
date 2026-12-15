@@ -188,13 +188,19 @@ def urgent_cards(groups):
     return f'<div class="stack">{"".join(cards)}</div>'
 
 
-def routine_rows(events):
-    """Groups medium and low findings per package or per title into one expandable row."""
+def routine_bundles(events):
+    """Groups findings below level high: one bundle per package, otherwise one per source and title."""
     bundles = {}
     for event in events:
         parts = package_parts(event)
         key = (event["level"], event["source"], event["title"], *(parts[:2] if parts else ("", "")))
         bundles.setdefault(key, []).append(event)
+    return bundles
+
+
+def routine_rows(events):
+    """Groups medium and low findings per package or per title into one expandable row."""
+    bundles = routine_bundles(events)
     rows = []
     for (level, source, title, name, version), members in sorted(
         bundles.items(), key=lambda item: (-item[0][0], -len(item[1]), item[0][3] or item[0][2])
@@ -361,7 +367,7 @@ def write_report(
     healthy = sum(source["last_success"] is not None and not source["error"] for source in sources)
     medium_rows = routine_rows(medium) if medium else ""
     low_rows = routine_rows(low) if low else ""
-    routine = medium_rows.count("<details") + low_rows.count("<details")
+    routine = len(routine_bundles(medium + low))
     tone, headline, also = verdict(len(urgent_groups), routine, failed)
     origin = "Demo with sample data" if demo else "local report"
     # An open tab reloads itself every five minutes. The demo stays static.
@@ -451,11 +457,12 @@ def write_status(destination, events, sources, now, *, collectors=None):
             "last_success": source["last_success"],
         })
     failed = sum(row["state"] == "error" for row in rows)
-    routine = len(group_events([event for event in events if event["level"] < 30]))
+    # The same count as on the page, so the menu bar and the overview never disagree.
+    routine = len(routine_bundles([event for event in events if event["level"] < 30]))
     tone, headline, _ = verdict(len(urgent), routine, failed)
     payload = {
         "version": 1, "generated": now, "tone": tone, "headline": headline,
-        "urgent": len(urgent), "routine": sum(event["level"] < 30 for event in events), "failed": failed,
+        "urgent": len(urgent), "routine": routine, "failed": failed,
         "open": [
             {"level": LABELS[group[0]["level"]], "title": group[0]["title"], "source": group[0]["source"]}
             for group in urgent[:6]

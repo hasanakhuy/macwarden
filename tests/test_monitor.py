@@ -246,6 +246,35 @@ class MonitorTests(unittest.TestCase):
         (state / "manual-run").touch()
         self.assertIn(":arrow.triangle.2.circlepath:", menubar.render(state, launcher).splitlines()[0])
 
+    def test_menu_bar_and_overview_count_open_items_the_same_way(self):
+        from macwarden import menubar
+        from macwarden.report import write_report, write_status
+        state = self.directory / "state"
+        state.mkdir()
+        package = lambda name, advisory, severity: {  # noqa: E731
+            "key": name + advisory, "severity": severity, "title": "Known package vulnerability found",
+            "action": "Update.", "detail": f"{name} · 1.0 · {advisory}",
+        }
+        signals = [
+            package("libxml2", "OSV-1", "medium"), package("libxml2", "OSV-2", "medium"), package("jpeg-xl", "OSV-3", "medium"),
+            package("libyaml", "OSV-4", "low"), package("libyaml", "OSV-5", "low"),
+        ]
+        with core.locked_state(self.directory / "db") as db:
+            core.record_snapshot(db, "homebrew", signals, BASE_TIME)
+            events, sources = view(db, ["homebrew"])
+            write_report(state / "status.html", events, sources, BASE_TIME)
+            write_status(state / "status.json", events, sources, BASE_TIME)
+        status = json.loads((state / "status.json").read_text(encoding="utf-8"))
+        page = (state / "status.html").read_text(encoding="utf-8")
+        # Five findings in three packages: both places say three.
+        self.assertEqual(status["routine"], 3)
+        self.assertEqual(status["headline"], "Nothing urgent. 3 items to work through.")
+        self.assertIn(status["headline"], page)
+        self.assertIn('<dt>No rush</dt><dd>3</dd>', page)
+        menu = menubar.render(state, None, BASE_TIME)
+        self.assertEqual(menu.count("3 items"), 1)
+        self.assertNotIn("without urgency", menu)
+
     def test_enable_and_disable_set_up_agent_and_menu_bar_without_touching_an_existing_config(self):
         from macwarden import __main__ as cli
         from macwarden import menubar
