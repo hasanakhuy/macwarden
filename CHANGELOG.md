@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 ### Added
 
 - Folders given to `enable --repos-under` are remembered. The background service looks there once an hour and adds new repositories to the search for credentials. A repository removed with `forget` stays out.
+- The card of a tile says what the check looked at on its last run, for example which certificates have their own trust settings, which programs listen, how many packages were read or how many commits were searched.
 
 ## 0.5.1 - 2026-12-16
 

@@ -60,6 +60,12 @@ def _open_ports(config: dict) -> list[dict]:
     # lsof ends with status 1 when nothing matches, and prints nothing then.
     if result.returncode not in (0, 1) or (result.returncode == 1 and result.stdout.strip()):
         raise RuntimeError(f"Open ports: lsof failed (status {result.returncode}).")
+    found = listening(result.stdout.decode("utf-8", "replace"))
+    programs = sorted({program for program, _port in found})
+    config["_checked"] = (
+        f"Programs that accept connections from other devices: {len(programs)} ({_some(programs)})." if programs
+        else "No program accepts connections from other devices."
+    )
     return [{
         "key": f"{program}:{port}", "severity": "medium",
         "title": "Program accepts connections from the network",
@@ -67,7 +73,12 @@ def _open_ports(config: dict) -> list[dict]:
                   "Acknowledge it if it is intended.",
         "detail": f"{program} listens on {'port ' + port if port.isdigit() else port} on all network interfaces."
                   + KNOWN_LISTENERS.get(program, ""),
-    } for program, port in listening(result.stdout.decode("utf-8", "replace"))]
+    } for program, port in found]
+
+
+def _some(names, limit=6) -> str:
+    names = list(names)
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
 
 def _items(folders) -> dict[str, tuple[str, str]]:
@@ -138,6 +149,7 @@ def _background_items(config: dict) -> list[dict]:
         raise ValueError("Background items: folders must be a list of one to eight paths.")
     memory = _memory(config)
     current = _items(folders)
+    config["_checked"] = f"Background items compared with the state of the first run: {len(current)}, in {len(folders)} folders."
     try:
         known = json.loads(memory.read_text(encoding="utf-8"))["known"]
         if not isinstance(known, dict):
@@ -213,6 +225,13 @@ def _system_updates(config: dict) -> list[dict]:
     if pending != seen:
         _save(memory, pending)
     off = sorted({text for key, text in UPDATE_SWITCHES.items() if settings.get(key) in (0, False)})
+    try:
+        looked = "macOS last looked for updates on " + settings.get("LastSuccessfulDate").strftime("%Y-%m-%d") + "."
+    except (AttributeError, TypeError, ValueError):
+        looked = "macOS has not recorded when it last looked for updates."
+    config["_checked"] = (
+        f"{looked} Updates waiting: {len(pending)}. Automatic updates are " + ("partly switched off." if off else "switched on.")
+    )
     for text in off:
         findings.append({
             "key": f"setting:{text}", "severity": "medium", "title": "Automatic updates are partly switched off",
@@ -259,6 +278,11 @@ def _trusted_certificates(config: dict) -> list[dict]:
             current[f'{"admin" if admin else "user"}:{name}'] = f"{name}, set by {who}"
     if len(current) > MAX_CERTIFICATES:
         raise RuntimeError("Trusted certificates: more entries than expected.")
+    names = sorted({text.split(", set by ")[0] for text in current.values()})
+    config["_checked"] = (
+        f"Certificates with their own trust settings: {len(names)} ({_some(names)})." if names
+        else "No certificate has its own trust settings, so only the certificates that come with macOS are trusted."
+    )
     memory = _memory(config)
     try:
         known = json.loads(memory.read_text(encoding="utf-8"))["known"]

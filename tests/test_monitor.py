@@ -738,6 +738,15 @@ class SourceTests(unittest.TestCase):
         first = {False: "Number of trusted certs = 1\nCert 0: Company Root CA\n   Number of trust settings : 0\n", True: ""}
         with patch.object(system, "_trust_settings", side_effect=lambda admin: first[admin]):
             self.assertEqual(system.collect(source), [])
+            # A healthy check says what it looked at. The note is stored with the run and shown on the tile's card.
+            self.assertEqual(source["_checked"], "Certificates with their own trust settings: 1 (Company Root CA).")
+            from macwarden.report import source_rows
+            with core.locked_state(self.directory / "db") as db:
+                core.poll(db, [{**source, "interval_minutes": 60, "failure_after_minutes": 120}], BASE_TIME, force=True)
+                note = dict(db.execute("SELECT name, note FROM checked").fetchall())
+                _events, rows = view(db, ["trusted-certificates"])
+            page = source_rows(rows, [{**source, "interval_minutes": 60}], BASE_TIME, [], note)
+            self.assertIn("<strong>Last time:</strong> Certificates with their own trust settings: 1 (Company Root CA).", page)
         later = dict(first)
         later[True] = "Number of trusted certs = 1\nCert 0: Unknown Proxy CA\n   Number of trust settings : 1\n"
         with patch.object(system, "_trust_settings", side_effect=lambda admin: later[admin]):

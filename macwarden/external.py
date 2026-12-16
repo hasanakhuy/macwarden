@@ -94,6 +94,7 @@ def _dns(config: dict) -> list[dict]:
     except ValueError:
         raise ValueError("An expected DNS value is invalid for the selected record type.") from None
     actual, state = _dns_lookup(hostname, kind)
+    config["_checked"] = f"The resolver answered {', '.join(sorted(actual))[:200] or 'nothing'}; expected {', '.join(sorted(baseline))[:200]}."
     if actual == baseline:
         return []
 

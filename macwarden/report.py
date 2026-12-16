@@ -123,6 +123,8 @@ summary::-webkit-details-marker { display: none; }
 .source:hover, .source:focus { z-index: 6; }
 .source:hover .detail, .source:focus .detail { opacity: 1; visibility: visible; }
 .detail p { color: var(--muted); }
+.detail .last { margin-top: .55rem; color: var(--ink); overflow-wrap: anywhere; }
+.detail .last strong { font-weight: 650; }
 @media (prefers-reduced-motion: reduce) { .detail { transition: none; } }
 @media (hover: none) { .detail { position: static; opacity: 1; visibility: visible; box-shadow: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .7rem 0 0; }
     .detail::before { display: none; } }
@@ -436,8 +438,8 @@ def folded(members, known, by_source, tile):
     return "".join(parts)
 
 
-def source_tile(source, collector, now, findings):
-    """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works and its schedule."""
+def source_tile(source, collector, now, findings, note=""):
+    """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works, what it looked at last time and its schedule."""
     status, state = tile_state(source, findings)
     about = f'<p class="about">{esc(subject(collector))}</p>' if collector else ""
     problem = f'<p class="problem">{esc(source["error"])}</p>' if source["error"] else ""
@@ -452,7 +454,8 @@ def source_tile(source, collector, now, findings):
             moment = attempt + minutes * 60
             facts.append(("Due again", brief(moment, now) if now is None or moment > now else "on the next run"))
         rows = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>" for label, value in facts)
-        detail = f'<div class="detail" role="note"><p>{esc(explanation)}</p><dl class="facts">{rows}</dl></div>'
+        last = f'<p class="last"><strong>Last time:</strong> {esc(note)}</p>' if note else ""
+        detail = f'<div class="detail" role="note"><p>{esc(explanation)}</p>{last}<dl class="facts">{rows}</dl></div>'
     return (
         f'<article class="tile source state-{state}" tabindex="0"><header><span class="dot"></span>'
         f'<h3>{esc(label(collector) if collector else source["name"])}</h3><span class="pill">{status}</span></header>'
@@ -460,7 +463,7 @@ def source_tile(source, collector, now, findings):
     )
 
 
-def source_rows(sources, collectors=None, now=None, events=()):
+def source_rows(sources, collectors=None, now=None, events=(), checked=None):
     """The sources as tiles, grouped by how much they matter. Within a group, what needs attention comes first."""
     if not sources:
         return '<p class="empty">No source is configured.</p>'
@@ -483,7 +486,8 @@ def source_rows(sources, collectors=None, now=None, events=()):
         members = sorted((source for source in sources if tier(source) == number), key=attention)
         if not members:
             continue
-        tiles = folded(members, known, by_source, lambda item: source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], [])))
+        tiles = folded(members, known, by_source, lambda item: source_tile(
+            item, known.get(item["name"]), now, by_source.get(item["name"], []), (checked or {}).get(item["name"], "")))
         groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3>{tiles}')
     # Without configuration details, as in an old call, everything lands in one group without a heading.
     return "".join(groups) if collectors else f'<div class="sources">{"".join(source_tile(item, None, now, by_source.get(item["name"], [])) for item in sources)}</div>'
@@ -526,7 +530,7 @@ def figure(label, value, tone=""):
 
 
 def write_report(
-    destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None,
+    destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None, checked=None,
 ):
     urgent_groups = urgent_bundles(events)
     medium = [event for event in events if event["level"] == 20]
@@ -579,7 +583,7 @@ def write_report(
         '<section aria-labelledby="sources"><h2 id="sources">What is checked</h2>'
         '<p class="lede">Each tile is one check and its state. Point at a tile, or tab to it, for a card with how the check works '
         'and when it runs again. If the Mac sleeps, the agent catches up afterwards.</p>'
-        f'{source_rows(sources, collectors, now, events)}</section>'
+        f'{source_rows(sources, collectors, now, events, checked)}</section>'
     )
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'

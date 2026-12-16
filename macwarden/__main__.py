@@ -59,6 +59,13 @@ DEMO = {
 }
 
 
+DEMO_CHECKED = {
+    "trusted-certificates": "No certificate has its own trust settings, so only the certificates that come with macOS are trusted.",
+    "open-ports": "Programs that accept connections from other devices: 2 (ControlCenter, node).",
+    "background-items": "Background items compared with the state of the first run: 14, in 3 folders.",
+    "system-updates": "macOS last looked for updates on 2026-12-16. Updates waiting: 0. Automatic updates are switched on.",
+    "python-packages": "Installed packages read: 212, in 2 environments (shop/.venv, venvs/black).",
+}
 DEMO_SOURCES = [
     {"kind": "mac_inventory", "name": "mac-apps-cli", "interval_minutes": 1440},
     {"kind": "osv", "name": "packages", "interval_minutes": 1440, "lockfiles": ["/example/shop/package-lock.json"]},
@@ -116,11 +123,20 @@ def print_view(events, sources):
         print(f"  {source['name']}  ·  {message}  ·  last OK: {stamp(source['last_success'])}")
 
 
+def last_checked(db):
+    """What every check looked at on its last run, by source name. Empty for data written by an older version."""
+    try:
+        return dict(db.execute("SELECT name, note FROM checked").fetchall())
+    except sqlite3.Error:
+        return {}
+
+
 def write_overview(db, config, html, now):
     """Writes the overview page and, next to it, the small state file the menu bar item reads."""
     names = [source["name"] for source in config["collectors"]]
     events, sources = view(db, names)
-    write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names))
+    write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names),
+                         checked=last_checked(db))
     write_status(html.with_name("status.json"), events, sources, now, collectors=config["collectors"])
 
 
@@ -132,7 +148,8 @@ def run_pass(db, config, state, now, *, force=False, quick=False, html=None, no_
         # New sources can take minutes on their first pass. Show them as pending right away instead of an outdated page.
         try:
             events, sources = view(db, names)
-            write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names))
+            write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names),
+                         checked=last_checked(db))
         except OSError:
             pass
     written = [time.monotonic()]
@@ -409,7 +426,7 @@ def main(argv=None):
                     events, sources = view(db, [*DEMO, "git-shop"])
                     print_view(events, sources)
                     if args.html:
-                        write_report(args.html, events, sources, now, demo=True, collectors=DEMO_SOURCES)
+                        write_report(args.html, events, sources, now, demo=True, collectors=DEMO_SOURCES, checked=DEMO_CHECKED)
             return 0
         if args.command == "enable":
             return enable(args)

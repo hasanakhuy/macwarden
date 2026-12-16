@@ -212,6 +212,10 @@ def _python_packages(config: dict) -> list[dict]:
     if not isinstance(roots, list) or not 1 <= len(roots) <= 256 or not all(isinstance(item, str) and item for item in roots):
         raise ValueError("Python packages: roots must be a list of folders.")
     packages = installed_packages(_path(item, "roots") for item in roots)
+    places = sorted({place for found in packages.values() for place in found})
+    config["_checked"] = f"Installed packages read: {len(packages)}, in {len(places)} environments" + (
+        " (" + ", ".join(places[:6]) + (f" and {len(places) - 6} more" if len(places) > 6 else "") + ")." if places else "."
+    )
     if not packages:
         return []
     with tempfile.TemporaryDirectory(prefix="macwarden-python-") as temporary:
@@ -328,6 +332,9 @@ def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[di
         if folders:
             event["asset"] = ("In " + ", ".join(folders[:3]) + (f" and {len(folders) - 3} more" if len(folders) > 3 else ""))[:120]
 
+    if named:
+        listed = sum(len(_objects(location.get("packages"), tool)) for location in _objects(parsed.get("results"), tool))
+        config["_checked"] = f"Dependency lists read: {len(lockfiles)}. Packages with a known vulnerability: {listed}."
     if not covered or (result.returncode == 1 and not has_findings):
         raise RuntimeError("osv-scanner: no confirmed scan. Check the lockfiles and the offline database.")
     if lockfiles - covered or SCAN_ERROR.search(result.stderr.decode("utf-8", errors="replace")):
@@ -537,6 +544,7 @@ def _gitleaks_findings(config: dict) -> list[dict]:
         if (item.get("detail") or "").split(" · ")[-1].rsplit(":", 1)[0] not in names
     ]
     if fresh and set(saved["tips"]) == tips:
+        config["_checked"] = "No new commits since the last search of the history."
         return [dict(item) for item in carried]
     exclusions = " --not " + " ".join(saved["tips"]) if fresh else ""
 
@@ -565,6 +573,11 @@ def _gitleaks_findings(config: dict) -> list[dict]:
     )
     if result.returncode not in {0, 1, FINDINGS_EXIT}:
         raise RuntimeError(f"gitleaks: scan failed (status {result.returncode}).")
+    commits = re.search(r"(\d+) commits scanned", stderr)
+    config["_checked"] = (
+        (f"Commits searched: {commits.group(1)}" if commits else "History searched")
+        + (", the whole history." if not fresh else ", those added since the last search.")
+    )
     parsed = _read_json(result, tool)
     findings = _objects([] if parsed is None else parsed, tool)
     if (result.returncode == FINDINGS_EXIT and not findings) or (result.returncode == 1 and not findings):

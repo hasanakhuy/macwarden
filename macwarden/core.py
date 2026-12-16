@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS sources (
     failure_since INTEGER,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS checked (
+    name TEXT PRIMARY KEY,
+    note TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_notices (
     event_id INTEGER NOT NULL,
     generation INTEGER NOT NULL,
@@ -292,6 +296,14 @@ def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect, pro
                 raise ValueError("The source did not return a list of signals.")
             complete = not any(isinstance(item, dict) and item.get("incomplete") is True for item in signals)
             record_snapshot(db, name, signals, now, complete=complete)
+            # What the check looked at this time, in a sentence, so a healthy tile can say what "healthy" covers.
+            note = source.pop("_checked", None)
+            if isinstance(note, str) and note.strip():
+                with db:
+                    db.execute(
+                        "INSERT INTO checked VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET note = excluded.note",
+                        (name, clean_text(note, 400)),
+                    )
             if not complete:
                 raise RuntimeError("The check was incomplete. Earlier findings stay open.")
         except (RuntimeError, ValueError, OSError) as exc:
