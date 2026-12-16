@@ -861,6 +861,14 @@ class SourceTests(unittest.TestCase):
         # Inside the row a repository is its name and state. What is searched stands once, on the row.
         self.assertEqual(page.count("Searches the Git history for credentials"), 1)
         self.assertLess(page.index("<h3>d</h3>"), page.index('class="fold'))
+        # Below a watched folder the row is the first folder underneath. A repository deeper down joins it under its path.
+        watched = source_rows(sources, collectors, BASE_TIME, [finding], None, [str(work.resolve())])
+        self.assertIn('<strong>work</strong><span class="size">3 repositories', watched)
+        deep = collectors + [{"kind": "gitleaks", "name": "git-copy", "interval_minutes": 1440, "path": str(work.resolve() / "group" / "old" / "d")}]
+        rows = sources + [{"name": "git-copy", "error": None, "last_success": BASE_TIME, "last_attempt": BASE_TIME}]
+        watched = source_rows(rows, deep, BASE_TIME, [], None, [str(work.resolve())])
+        self.assertIn('<strong>group</strong><span class="size">2 repositories', watched)
+        self.assertIn("<h3>old/d</h3>", watched)
         self.assertNotIn('class="fold', source_rows(sources[:6], collectors[:6], BASE_TIME, []))
 
     def test_homebrew_skipped_formulae_are_tolerated_only_on_request(self):

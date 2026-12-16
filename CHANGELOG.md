@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.6.2 - 2026-12-16
+
+### Changed
+
+- Repositories below a watched folder fold by the first folder underneath it, from two repositories on. A copy deeper down joins the same row and shows the folders in between in its name, instead of standing alone next to a namesake.
+
 ## 0.6.1 - 2026-12-16
 
 ### Changed

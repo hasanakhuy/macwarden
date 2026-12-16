@@ -409,14 +409,34 @@ def tile_state(source, findings):
 FOLD_FROM = 7  # tiles in one group before repositories are folded by their parent folder
 
 
-def folded(members, known, by_source, tile, compact=None):
-    """Tiles of one group. With many repositories, those sharing a parent folder collapse into one row that opens on click."""
-    parents = {}
+def place(path, roots):
+    """Which row a repository belongs to and what it is called there.
+
+    Below a watched folder that is the first folder underneath, so a copy two levels down sits in the same row
+    as its neighbours and carries the folders in between in its name. Elsewhere it is the parent folder.
+    """
+    path = Path(str(path))
+    for root in roots or ():
+        try:
+            parts = path.relative_to(Path(str(root))).parts
+        except ValueError:
+            continue
+        if len(parts) > 1:
+            return parts[0], "/".join(parts[1:])
+        if parts:
+            return Path(str(root)).name, parts[0]
+    return path.parent.name, path.name
+
+
+def folded(members, known, by_source, tile, compact=None, roots=None):
+    """Tiles of one group. With many repositories, those in the same folder collapse into one row that opens on click."""
+    parents, titles = {}, {}
     for item in members:
         collector = known.get(item["name"]) or {}
         if collector.get("kind") == "gitleaks" and collector.get("path"):
-            parents.setdefault(Path(str(collector["path"])).parent.name, []).append(item)
-    folds = {name: items for name, items in parents.items() if len(items) >= 3} if len(members) >= FOLD_FROM else {}
+            row, titles[item["name"]] = place(collector["path"], roots)
+            parents.setdefault(row, []).append(item)
+    folds = {name: items for name, items in parents.items() if len(items) >= 2} if len(members) >= FOLD_FROM else {}
     inside = {item["name"] for items in folds.values() for item in items}
     parts = []
     loose = "".join(tile(item) for item in members if item["name"] not in inside)
@@ -441,12 +461,12 @@ def folded(members, known, by_source, tile, compact=None):
             f'<details class="fold state-{state}"{" open" if state in ("error", "open") else ""}><summary><span class="dot"></span>'
             f'<strong>{esc(name)}</strong><span class="size">{len(items)} repositories, searched for credentials</span>'
             f'<span class="pill">{status}</span></summary>'
-            f'<div class="sources">{"".join((compact or tile)(item) for item in items)}</div></details>'
+            f'<div class="sources">{"".join((compact or tile)(item, titles[item["name"]]) for item in items)}</div></details>'
         )
     return "".join(parts)
 
 
-def source_tile(source, collector, now, findings, note="", compact=False):
+def source_tile(source, collector, now, findings, note="", compact=False, title=None):
     """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works, what it looked at last time and its schedule."""
     status, state = tile_state(source, findings)
     about = f'<p class="about">{esc(subject(collector))}</p>' if collector and not compact else ""
@@ -466,12 +486,12 @@ def source_tile(source, collector, now, findings, note="", compact=False):
         detail = f'<div class="detail" role="note"><p>{esc(explanation)}</p>{last}<dl class="facts">{rows}</dl></div>'
     return (
         f'<article class="tile source state-{state}" tabindex="0"><header><span class="dot"></span>'
-        f'<h3>{esc(label(collector) if collector else source["name"])}</h3><span class="pill">{status}</span></header>'
+        f'<h3>{esc(title or (label(collector) if collector else source["name"]))}</h3><span class="pill">{status}</span></header>'
         f'{about}{problem}{checked}{detail}</article>'
     )
 
 
-def source_rows(sources, collectors=None, now=None, events=(), checked=None):
+def source_rows(sources, collectors=None, now=None, events=(), checked=None, roots=None):
     """The sources as tiles, grouped by how much they matter. Within a group, what needs attention comes first."""
     if not sources:
         return '<p class="empty">No source is configured.</p>'
@@ -494,11 +514,11 @@ def source_rows(sources, collectors=None, now=None, events=(), checked=None):
         members = sorted((source for source in sources if tier(source) == number), key=attention)
         if not members:
             continue
-        def tile(item, compact=False):
+        def tile(item, compact=False, title=None):
             return source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], []),
-                               (checked or {}).get(item["name"], ""), compact)
+                               (checked or {}).get(item["name"], ""), compact, title)
 
-        tiles = folded(members, known, by_source, tile, lambda item: tile(item, True))
+        tiles = folded(members, known, by_source, tile, lambda item, title: tile(item, True, title), roots)
         groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3>{tiles}')
     # Without configuration details, as in an old call, everything lands in one group without a heading.
     return "".join(groups) if collectors else f'<div class="sources">{"".join(source_tile(item, None, now, by_source.get(item["name"], [])) for item in sources)}</div>'
@@ -542,7 +562,7 @@ def figure(label, value, tone=""):
 
 
 def write_report(
-    destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None, checked=None,
+    destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None, checked=None, roots=None,
 ):
     urgent_groups = urgent_bundles(events)
     medium = [event for event in events if event["level"] == 20]
@@ -593,7 +613,7 @@ def write_report(
         '<section aria-labelledby="sources"><h2 id="sources">What is checked</h2>'
         '<p class="lede">Each tile is one check and its state. Point at a tile, or tab to it, for a card with how the check works, '
         'what it looked at last time and when it runs again. If the Mac sleeps, the agent catches up afterwards.</p>'
-        f'{source_rows(sources, collectors, now, events, checked)}</section>'
+        f'{source_rows(sources, collectors, now, events, checked, roots)}</section>'
     )
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'

@@ -136,7 +136,7 @@ def write_overview(db, config, html, now):
     names = [source["name"] for source in config["collectors"]]
     events, sources = view(db, names)
     write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names),
-                         checked=last_checked(db))
+                         checked=last_checked(db), roots=config.get("watch_folders"))
     write_status(html.with_name("status.json"), events, sources, now, collectors=config["collectors"])
 
 
@@ -149,7 +149,7 @@ def run_pass(db, config, state, now, *, force=False, quick=False, html=None, no_
         try:
             events, sources = view(db, names)
             write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names),
-                         checked=last_checked(db))
+                         checked=last_checked(db), roots=config.get("watch_folders"))
         except OSError:
             pass
     written = [time.monotonic()]
