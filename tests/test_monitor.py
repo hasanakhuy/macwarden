@@ -516,6 +516,15 @@ class MonitorTests(unittest.TestCase):
             core.record_snapshot(db, "active-source", [event("new")], BASE_TIME)
             self.assertEqual(len(view(db, ["active-source"])[0]), 1)
             self.assertEqual(len(view(db, ["active-source"], show_all=True)[0]), 3)
+            import contextlib, io
+            from macwarden.__main__ import print_view
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                print_view(*view(db, ["active-source"], show_all=True))
+        # The history names what a removed source found last and says that it is no longer open.
+        lines = [text for text in printed.getvalue().splitlines() if text.startswith("  #")]
+        self.assertEqual([text.endswith(" · source removed") for text in lines], ["removed-source" in text for text in lines])
+        self.assertEqual(sum("removed-source" in text for text in lines), 2)
 
     def test_start_profile_and_staging_are_offline_and_do_not_overwrite_config(self):
         from macwarden.setup import init_config, stage_agent

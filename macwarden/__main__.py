@@ -120,11 +120,17 @@ def acknowledged_count(db, names):
 
 
 def print_view(events, sources):
-    print("Open findings and history" if any(not event["active"] or event["ack"] for event in events) else "Open findings")
+    # A source you removed is no longer checked. What it found last stays in the history and is not open.
+    current = set(configured_sources([source["name"] for source in sources]))
+    history = any(not event["active"] or event["ack"] or event["source"] not in current for event in events)
+    print("Open findings and history" if history else "Open findings")
     if not events:
         print("  None.")
     for event in events:
-        state = " · resolved" if not event["active"] else " · acknowledged" if event["ack"] else ""
+        state = (
+            " · resolved" if not event["active"] else " · acknowledged" if event["ack"]
+            else "" if event["source"] in current else " · source removed"
+        )
         print(f"  #{event['id']}  {LABELS[event['level']]}  {event['source']}  {event['title']}{state}")
         print(f"       {event['action']}")
         if event["detail"]:
