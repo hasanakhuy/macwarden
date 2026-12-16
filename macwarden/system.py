@@ -340,6 +340,34 @@ def _system_protection(config: dict) -> list[dict]:
     return findings
 
 
+def _backups(config: dict) -> list[dict]:
+    """Asks Time Machine whether a backup destination is set up.
+
+    When the last backup ran is not asked: macOS keeps that from a background check without Full Disk Access,
+    and the command that would tell tries to mount the backup disk.
+    """
+    try:
+        result = subprocess.run(
+            ["/usr/bin/tmutil", "destinationinfo"], env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError("Backups: tmutil could not be run.") from None
+    output = (result.stdout + result.stderr).decode("utf-8", "replace")
+    names = [" ".join(line.split(":", 1)[1].split()) for line in output.splitlines() if line.startswith("Name") and ":" in line]
+    if names:
+        config["_checked"] = f"Time Machine destinations: {len(names)} ({_some(names)}). When the last backup ran is not readable."
+        return []
+    if "No destinations configured" not in output:
+        raise RuntimeError(f"Backups: tmutil gave no usable answer (status {result.returncode}).")
+    config["_checked"] = "Time Machine has no backup destination."
+    return [{
+        "key": "no-destination", "severity": "medium", "title": "No Time Machine backup is set up",
+        "action": "Set one up in System Settings under General, Time Machine. If you back up in another way, acknowledge this.",
+        "detail": "Time Machine has no backup destination. A stolen, broken or encrypted disk would take everything that exists only on this Mac.",
+    }]
+
+
 def _since_first_run(config: dict, current: dict[str, tuple[str, str]], new: str, changed: str, action: str) -> list[dict]:
     """Compares what exists now, as key -> (fingerprint, description), with the first run. Findings stay until acknowledged."""
     memory = _memory(config)
@@ -484,7 +512,7 @@ def collect(config: dict) -> list[dict]:
     """Return what is pending, exposed or newly started, as findings the user can act on or acknowledge."""
     more = {
         "system_protection": _system_protection, "startup_files": _startup_files,
-        "extensions": _extensions, "credential_files": _credential_files,
+        "extensions": _extensions, "credential_files": _credential_files, "backups": _backups,
     }
     if config["kind"] in more:
         return more[config["kind"]](config)

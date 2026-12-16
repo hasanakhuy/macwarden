@@ -23,6 +23,7 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 | Trusted certificates | Certificates this Mac was newly told to trust, which is how encrypted traffic gets read | nothing extra |
 | Extensions | New extensions in editors and Chromium-based browsers | nothing extra |
 | Credential files | Token and key files that others on this Mac can read; their content is never read | nothing extra |
+| Backups | Whether a Time Machine backup is set up | nothing extra |
 | Homebrew packages | Known vulnerabilities in installed formulae | Homebrew |
 | Python packages | Known vulnerabilities in what pip, pipx and uv installed, in your projects and for your user | OSV-Scanner |
 | Project dependencies | Known vulnerabilities and known malicious versions in lockfiles you name | OSV-Scanner |

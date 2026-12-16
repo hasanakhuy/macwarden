@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.8.0 - 2026-12-16
+
+### Added
+
+- `backups`: reports when Time Machine has no backup destination. When the last backup ran is not covered, because macOS does not let a background check read it. `macwarden enable --defaults` adds the check.
+
 ## 0.7.0 - 2026-12-16
 
 ### Added

@@ -50,6 +50,11 @@
       "interval_minutes": 60
     },
     {
+      "kind": "backups",
+      "name": "backups",
+      "interval_minutes": 360
+    },
+    {
       "kind": "homebrew",
       "name": "homebrew",
       "interval_minutes": 1440,

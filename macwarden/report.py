@@ -311,6 +311,7 @@ SUBJECTS = {
     "startup_files": "Watches the files that run when you open a terminal or connect",
     "extensions": "Watches for new extensions in editors and browsers",
     "credential_files": "Checks who can read the files that hold your tokens and keys",
+    "backups": "Checks that a Time Machine backup is set up",
     "python_packages": "Looks for known vulnerabilities in installed Python packages",
     "osv": "Looks for known vulnerabilities in the packages your projects depend on",
 }
@@ -384,7 +385,7 @@ TIERS = (
 TIER_OF = {
     "system_protection": 1, "system_updates": 1, "open_ports": 1, "background_items": 1, "startup_files": 1,
     "trusted_certificates": 1,
-    "mac_inventory": 2, "homebrew": 2, "python_packages": 2, "extensions": 2, "credential_files": 2,
+    "mac_inventory": 2, "homebrew": 2, "python_packages": 2, "extensions": 2, "credential_files": 2, "backups": 2,
     "osv": 3, "gitleaks": 3, "dns": 3,
 }
 EXPLAIN = {
@@ -397,6 +398,7 @@ EXPLAIN = {
     "startup_files": "Compared with the state of the first run. A line added to your shell profile or to the keys allowed to log in is how unwanted software comes back without an entry among the background items.",
     "extensions": "Compared with the state of the first run, by name. An extension sees what the editor or browser shows, and one you did not install is worth a look.",
     "credential_files": "Looks only at the permissions of files such as .databrickscfg, .netrc and your private SSH keys. Their content is never read.",
+    "backups": "Asks Time Machine whether a backup destination exists. When the last backup ran is not covered: macOS does not let a background check read that.",
     "mac_inventory": "Looks for paths that others can write to and at the code signature of apps you name. Nothing that is found gets started.",
     "homebrew": "Homebrew does the lookup and fetches the public vulnerability database for it.",
     "osv": "Compared with the public vulnerability database. A known malicious version is urgent, a known vulnerability is not.",

@@ -40,6 +40,7 @@ Programs it starts, all part of macOS and called by absolute path with a reduced
 | `/usr/sbin/lsof` | list listening network ports |
 | `/usr/bin/security` | list certificates with their own trust settings |
 | `/usr/bin/fdesetup`, `/usr/bin/csrutil`, `/usr/sbin/spctl`, `/usr/libexec/ApplicationFirewall/socketfilterfw` | ask whether FileVault, System Integrity Protection, Gatekeeper and the firewall are switched on |
+| `/usr/bin/tmutil` | ask whether Time Machine has a backup destination |
 
 Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`. A scanner is not started if its program file is writable by others or belongs to another user.
 

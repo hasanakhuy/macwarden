@@ -36,6 +36,11 @@
       "kind": "extensions",
       "name": "extensions",
       "interval_minutes": 60
+    },
+    {
+      "kind": "backups",
+      "name": "backups",
+      "interval_minutes": 360
     }
   ]
 }

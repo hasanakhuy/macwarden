@@ -403,7 +403,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(
             [source["kind"] for source in document["collectors"]],
             ["mac_inventory", "system_updates", "open_ports", "background_items", "trusted_certificates",
-             "system_protection", "startup_files", "credential_files", "extensions"],
+             "system_protection", "startup_files", "credential_files", "extensions", "backups"],
         )
         self.assertIs(document["local_notify"], True)
         plist = home / "Library" / "LaunchAgents" / "local.macwarden.plist"
@@ -893,6 +893,18 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(source["_checked"], "Switched on: FileVault, System Integrity Protection. Not readable: The firewall.")
         with patch.object(system.subprocess, "run", side_effect=OSError), self.assertRaisesRegex(RuntimeError, "none of the switches"):
             system.collect(source)
+        # Backups: a Mac without a Time Machine destination is a finding, one with a destination is not.
+        backups = {"kind": "backups", "name": "backups"}
+        none = subprocess.CompletedProcess([], 1, b"", b"tmutil: No destinations configured.\n")
+        with patch.object(system.subprocess, "run", return_value=none):
+            self.assertEqual([item["title"] for item in system.collect(backups)], ["No Time Machine backup is set up"])
+        one = subprocess.CompletedProcess([], 0, b"====================\nName          : Backup Disk\nKind          : Local\nID            : X\n", b"")
+        with patch.object(system.subprocess, "run", return_value=one):
+            self.assertEqual(system.collect(backups), [])
+        self.assertEqual(backups["_checked"], "Time Machine destinations: 1 (Backup Disk). When the last backup ran is not readable.")
+        with patch.object(system.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, b"", b"other")):
+            with self.assertRaisesRegex(RuntimeError, "no usable answer"):
+                system.collect(backups)
 
     def test_startup_files_extensions_and_credential_files_are_watched_without_reading_secrets(self):
         from macwarden import system
