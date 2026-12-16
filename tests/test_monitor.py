@@ -780,6 +780,11 @@ class SourceTests(unittest.TestCase):
             "medium", "requests 2.0.0: 2 known, for example GHSA-dddd-eeee-ffff. Installed in shop/.venv, tools/black.",
         )])
         self.assertEqual(developer.collect({**source, "roots": [str(self.directory / "missing")]}), [])
+        # A lockfile finding names the project it comes from, so you know where to update.
+        listing = self.directory / "shop" / "requirements.txt"
+        listing.write_text("requests==2.0.0\n", encoding="utf-8")
+        lockfile = {"kind": "osv", "name": "packages", "offline": False, "executable": str(scanner), "lockfiles": [str(listing)]}
+        self.assertEqual({item["asset"] for item in developer.collect(lockfile)}, {"In shop"})
 
     def test_repositories_below_a_folder_are_found_and_many_of_them_fold_by_parent(self):
         from macwarden.report import source_rows

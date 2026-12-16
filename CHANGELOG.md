@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 - "Handle when convenient" is one row per kind of finding, with the checks that reported it and each package once inside.
 - Urgent findings are one row per source and kind of finding, opening on click. A single one starts open; beyond eight the rest folds into one row.
 - A repository with an Azure DevOps remote over SSH is no longer reported as an incomplete secret scan.
+- A package finding from a lockfile names the projects it was found in.
 - Up to 256 sources instead of 64.
 - During a long run the overview is rewritten once a minute, and newly added sources appear as pending right away.
 - `macwarden status` works while a run is in progress.

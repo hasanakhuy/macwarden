@@ -259,15 +259,17 @@ def routine_rows(events, names=None):
             by_source.setdefault(names.get(event["source"], event["source"]), []).append(event)
         parts = []
         for where, found in sorted(by_source.items(), key=lambda item: (-len(item[1]), item[0])):
-            packages = {}
+            packages, projects = {}, {}
             for event in found:
                 package = package_parts(event)
                 if package:
                     packages.setdefault((package[0], package[1]), []).append(safe_link(event["url"], package[2]))
+                    projects[(package[0], package[1])] = event["asset"] or ""
             if packages and sum(len(links) for links in packages.values()) == len(found):
                 lines = [
                     f'{esc(name)} <small>{esc(version)}</small> <span class="ref">'
                     f'{", ".join(links[:4])}{f" and {len(links) - 4} more" if len(links) > 4 else ""}</span>'
+                    f'{" <small>" + esc(projects[(name, version)]) + "</small>" if projects[(name, version)] else ""}'
                     for (name, version), links in sorted(packages.items(), key=lambda item: (-len(item[1]), item[0]))
                 ]
             else:

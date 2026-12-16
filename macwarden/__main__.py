@@ -256,7 +256,11 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
         step("New checks: " + ", ".join(added) if len(added) <= 12 else f"{len(added)} new checks.")
     if python:
         # A repository is more than its history: its dependency lists go into the package check as well.
-        lists = repository_lockfiles(json.loads(config_path.read_text(encoding="utf-8"))["collectors"])
+        # Only for repositories added just now. What you took out of the package check by hand stays out.
+        lists = repository_lockfiles([
+            source for source in json.loads(config_path.read_text(encoding="utf-8"))["collectors"]
+            if source["kind"] != "gitleaks" or source["name"] in added
+        ])
         more, _notes = add_sources(config_path, lockfiles=lists) if lists else ([], [])
         if lists:
             step(f"Dependency lists of your repositories added to the package check: {len(lists)}")

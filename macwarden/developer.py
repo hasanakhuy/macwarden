@@ -217,7 +217,7 @@ def _python_packages(config: dict) -> list[dict]:
     with tempfile.TemporaryDirectory(prefix="macwarden-python-") as temporary:
         listing = _path(temporary, "roots") / "requirements.txt"
         listing.write_text("".join(f"{name}=={version}\n" for name, version in sorted(packages)), encoding="utf-8")
-        events = _osv_scan(config, {listing})
+        events = _osv_scan(config, {listing}, named=False)
     # An environment easily holds hundreds of advisories. One finding per installed version keeps the list readable.
     merged, others = {}, []
     for event in events:
@@ -244,7 +244,7 @@ def _python_packages(config: dict) -> list[dict]:
     return others
 
 
-def _osv_scan(config: dict, lockfiles: set[Path]) -> list[dict]:
+def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[dict]:
     tool = "osv-scanner"
     offline = config.get("offline", True)
     if type(offline) is not bool:
@@ -284,9 +284,11 @@ def _osv_scan(config: dict, lockfiles: set[Path]) -> list[dict]:
     covered = set()
     ecosystems = set()
     has_findings = False
+    projects: dict[str, set[str]] = {}
     for location in _objects(parsed.get("results"), tool):
         packages = _objects(location.get("packages"), tool)
         source = location.get("source")
+        start = len(events)
         if packages and isinstance(source, dict) and isinstance(source.get("path"), str):
             reported = Path(source["path"])
             # Some scanner versions report paths relative to their filesystem scan root.
@@ -316,6 +318,15 @@ def _osv_scan(config: dict, lockfiles: set[Path]) -> list[dict]:
                     event = _osv_event(package, _identifiers([record.get("id")]), [record], None)
                     if event is not None:
                         events.append(event)
+
+        # Which project a finding belongs to, so you know where to update.
+        folder = Path(source["path"]).parent.name if isinstance(source, dict) and isinstance(source.get("path"), str) else ""
+        for event in events[start:]:
+            projects.setdefault(event["key"], set()).add(folder)
+    for event in events if named else ():
+        folders = sorted(projects.get(event["key"], set()) - {""})
+        if folders:
+            event["asset"] = ("In " + ", ".join(folders[:3]) + (f" and {len(folders) - 3} more" if len(folders) > 3 else ""))[:120]
 
     if not covered or (result.returncode == 1 and not has_findings):
         raise RuntimeError("osv-scanner: no confirmed scan. Check the lockfiles and the offline database.")
