@@ -15,7 +15,7 @@ from .core import (
     LABELS, LIGHT_KINDS, Busy, configured_sources, local_notify, locked_state, open_report, parse_config, poll, reading_state,
     prepare_state, record_snapshot, send_notice,
 )
-from .report import stamp, write_report, write_status
+from .report import package_parts, stamp, write_report, write_status
 from .setup import (
     DEFAULT_STATE, TOOL_PATH, add_local_checks, add_sources, discover_repositories, find_repositories, forget_sources, watch_folders, refresh_python_roots, repository_lockfiles, default_config, drop_retired, init_config, local_check,
     write_private_json,
@@ -119,14 +119,40 @@ def acknowledged_count(db, names):
     return db.execute(f"SELECT COUNT(*) FROM events WHERE active=1 AND ack=1 AND source IN ({marks})", allowed).fetchone()[0]
 
 
-def print_view(events, sources):
+FOLD_FROM = 4
+FOLD_SHOWN = 8
+
+
+def print_view(events, sources, fold=True):
     # A source you removed is no longer checked. What it found last stays in the history and is not open.
     current = set(configured_sources([source["name"] for source in sources]))
     history = any(not event["active"] or event["ack"] or event["source"] not in current for event in events)
     print("Open findings and history" if history else "Open findings")
     if not events:
         print("  None.")
+    # Hundreds of package findings of one kind are one entry here, as in the overview: the packages with the
+    # most advisories first. "status --all" lists every finding with its number.
+    groups = {}
+    for event in events if fold else ():
+        groups.setdefault((event["level"], event["source"], event["title"]), []).append(event)
+    folded = {key for key, members in groups.items() if len(members) >= FOLD_FROM and all(package_parts(item) for item in members)}
+    for key in sorted(folded, key=lambda item: (-item[0], item[1])):
+        members = groups[key]
+        packages = {}
+        for event in members:
+            name, version, _advisory = package_parts(event)
+            packages.setdefault((name, version), []).append(event)
+        print(f"  {LABELS[key[0]]}  {key[1]}  {key[2]} · {len(members)} findings in {len(packages)} packages")
+        print(f"       {members[0]['action']}")
+        ranked = sorted(packages.items(), key=lambda item: (-len(item[1]), item[0]))
+        for (name, version), found in ranked[:FOLD_SHOWN]:
+            places = sorted({item["asset"] for item in found if item["asset"]})
+            print(f"       {len(found):>3}  {name} {version}" + (f"  ({places[0]})" if places else ""))
+        if len(ranked) > FOLD_SHOWN:
+            print(f"       and {len(ranked) - FOLD_SHOWN} more packages. Every finding with its number: macwarden status --all")
     for event in events:
+        if (event["level"], event["source"], event["title"]) in folded:
+            continue
         state = (
             " · resolved" if not event["active"] else " · acknowledged" if event["ack"]
             else "" if event["source"] in current else " · source removed"
@@ -512,7 +538,7 @@ def main(argv=None):
         if args.command == "status":
             with reading_state(state) as db:
                 events, sources = view(db, [source["name"] for source in config["collectors"]], args.all)
-                print_view(events, sources)
+                print_view(events, sources, fold=not args.all)
             return 0
         if args.command == "run":
             found = discover_repositories(config_path, state, now)

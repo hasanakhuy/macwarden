@@ -364,6 +364,26 @@ class MonitorTests(unittest.TestCase):
             events, sources = view(db, ["homebrew"])
             write_report(state / "status.html", events, sources, BASE_TIME)
             write_status(state / "status.json", events, sources, BASE_TIME)
+            import contextlib, io
+            from macwarden.__main__ import print_view
+            short, long = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(short):
+                print_view(events, sources)
+            with contextlib.redirect_stdout(long):
+                print_view(events, sources, fold=False)
+        # The terminal folds many package findings of one kind too, and names the package with the most first.
+        self.assertEqual(sum(text.startswith("  #") for text in long.getvalue().splitlines()), 5)
+        self.assertEqual(sum(text.startswith("  #") for text in short.getvalue().splitlines()), 5)
+        with core.locked_state(self.directory / "db") as db:
+            core.record_snapshot(db, "homebrew", signals + [package("zlib", f"OSV-{n}", "medium") for n in range(6, 9)], BASE_TIME)
+            more = view(db, ["homebrew"])
+            folded = io.StringIO()
+            with contextlib.redirect_stdout(folded):
+                print_view(*more)
+            core.record_snapshot(db, "homebrew", signals, BASE_TIME)
+        lines = folded.getvalue().splitlines()
+        self.assertIn("  Medium  homebrew  Known package vulnerability found · 6 findings in 3 packages", lines)
+        self.assertEqual(lines[lines.index("       Update.") + 1], "         3  zlib 1.0")
         status = json.loads((state / "status.json").read_text(encoding="utf-8"))
         page = (state / "status.html").read_text(encoding="utf-8")
         # Five findings of one source at two severities are two rows, and both places say two.
