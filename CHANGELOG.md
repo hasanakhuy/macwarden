@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.7.0 - 2026-12-16
+
+### Added
+
+Four local checks. `macwarden enable --defaults` adds them to an existing configuration.
+
+- `system_protection`: reports when FileVault, System Integrity Protection, Gatekeeper or the firewall is switched off.
+- `startup_files`: reports changes to your shell profiles, `~/.ssh/authorized_keys`, `~/.ssh/config` and `~/.gitconfig` since the first run.
+- `extensions`: reports editor and browser extensions that appeared since the first run.
+- `credential_files`: reports token and key files that others on this Mac can read. Their content is never read.
+
 ## 0.6.3 - 2026-12-16
 
 ### Changed

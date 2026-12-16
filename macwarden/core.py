@@ -17,7 +17,7 @@ LEVELS = {"low": 10, "medium": 20, "high": 30, "critical": 40}
 LABELS = {10: "Low", 20: "Medium", 30: "High", 40: "Critical"}
 KINDS = {
     "osv", "python_packages", "gitleaks", "homebrew", "mac_inventory", "system_updates", "open_ports", "background_items",
-    "trusted_certificates", "dns",
+    "trusted_certificates", "system_protection", "startup_files", "extensions", "credential_files", "dns",
 }
 MAX_SOURCES = 256
 # Source kinds of earlier versions. "enable" drops them from a configuration instead of failing on it.
@@ -271,7 +271,10 @@ def collect(source):
     if kind == "mac_inventory":
         from . import mac_inventory
         return mac_inventory.collect(source)
-    if kind in {"system_updates", "open_ports", "background_items", "trusted_certificates"}:
+    if kind in {
+        "system_updates", "open_ports", "background_items", "trusted_certificates",
+        "system_protection", "startup_files", "extensions", "credential_files",
+    }:
         from . import system
         return system.collect(source)
     from . import external
@@ -279,7 +282,10 @@ def collect(source):
 
 
 # Sources that finish within seconds. A quick run checks them right away, all others only when due.
-LIGHT_KINDS = frozenset({"dns", "system_updates", "open_ports", "background_items", "trusted_certificates"})
+LIGHT_KINDS = frozenset({
+    "dns", "system_updates", "open_ports", "background_items", "trusted_certificates",
+    "system_protection", "startup_files", "extensions", "credential_files",
+})
 
 
 def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect, progress=None):

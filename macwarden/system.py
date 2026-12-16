@@ -300,8 +300,194 @@ def _trusted_certificates(config: dict) -> list[dict]:
     } for key, text in sorted(current.items()) if key not in known]
 
 
+# The four switches of macOS that everything else rests on: (name, program, arguments, text when on, severity when off).
+PROTECTIONS = (
+    ("FileVault", "/usr/bin/fdesetup", ["status"], "FileVault is On", "high",
+     "Without it, anyone holding the Mac can read the disk. Switch it on in System Settings under Privacy & Security."),
+    ("System Integrity Protection", "/usr/bin/csrutil", ["status"], "status: enabled", "high",
+     "It keeps even an administrator from changing the system. Switch it back on from the recovery system with csrutil enable."),
+    ("Gatekeeper", "/usr/sbin/spctl", ["--status"], "assessments enabled", "high",
+     "It checks downloaded apps before their first start. Switch it on with: sudo spctl --master-enable"),
+    ("The firewall", "/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], "Firewall is enabled", "medium",
+     "Switch it on in System Settings under Network, Firewall."),
+)
+
+
+def _system_protection(config: dict) -> list[dict]:
+    """Asks macOS whether its own protections are switched on. A switch that cannot be read is named, not guessed."""
+    findings, on, unknown = [], [], []
+    for name, program, arguments, expected, severity, advice in PROTECTIONS:
+        try:
+            result = subprocess.run(
+                [program, *arguments], env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"},
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+            )
+            output = (result.stdout + result.stderr).decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError):
+            output = ""
+        if expected in output:
+            on.append(name)
+        elif not output.strip():
+            unknown.append(name)
+        else:
+            findings.append({
+                "key": f"protection:{name}", "severity": severity, "title": "A protection of macOS is switched off",
+                "action": advice, "detail": f"{name} is not switched on.",
+            })
+    if not on and not findings:
+        raise RuntimeError("System protection: none of the switches could be read.")
+    config["_checked"] = "Switched on: " + (_some(on) if on else "none") + "." + (f" Not readable: {_some(unknown)}." if unknown else "")
+    return findings
+
+
+def _since_first_run(config: dict, current: dict[str, tuple[str, str]], new: str, changed: str, action: str) -> list[dict]:
+    """Compares what exists now, as key -> (fingerprint, description), with the first run. Findings stay until acknowledged."""
+    memory = _memory(config)
+    try:
+        known = json.loads(memory.read_text(encoding="utf-8"))["known"]
+        if not isinstance(known, dict):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        _save(memory, {key: mark for key, (mark, _text) in current.items()})
+        return []
+    return [{
+        "key": f"{key}:{mark[:16]}", "severity": "medium", "title": changed if key in known else new,
+        "action": action, "detail": text,
+    } for key, (mark, text) in sorted(current.items()) if known.get(key) != mark]
+
+
+STARTUP_FILES = (
+    "~/.zshenv", "~/.zprofile", "~/.zshrc", "~/.zlogin", "~/.bash_profile", "~/.bashrc", "~/.profile",
+    "~/.ssh/authorized_keys", "~/.ssh/config", "~/.gitconfig",
+)
+
+
+def _startup_files(config: dict) -> list[dict]:
+    """Files that run or decide something every time you open a terminal, connect or use Git. A change is a finding."""
+    files = config.get("files", list(STARTUP_FILES))
+    if not isinstance(files, list) or not 1 <= len(files) <= 64 or not all(isinstance(item, str) and item for item in files):
+        raise ValueError("Startup files: files must be a list of one to 64 paths.")
+    current = {}
+    for item in files:
+        path = Path(item).expanduser()
+        try:
+            if path.stat().st_size > MAX_PLIST * 4:
+                raise OSError
+            current[str(path)] = (hashlib.sha256(path.read_bytes()).hexdigest(), str(path))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            current[str(path)] = ("unreadable", f"{path}, not readable")
+    config["_checked"] = f"Files compared with the state of the first run: {len(current)} ({_some(sorted(Path(key).name for key in current))})."
+    return _since_first_run(
+        config, current, "New startup file", "Startup file changed",
+        "Open the file and look for a line you did not add. Installers often add one; if it is yours, acknowledge it.",
+    )
+
+
+EXTENSION_FOLDERS = (
+    ("VS Code", "~/.vscode/extensions"), ("VS Code Insiders", "~/.vscode-insiders/extensions"),
+    ("Cursor", "~/.cursor/extensions"), ("Windsurf", "~/.windsurf/extensions"),
+)
+BROWSERS = (
+    ("Chrome", "~/Library/Application Support/Google/Chrome"), ("Edge", "~/Library/Application Support/Microsoft Edge"),
+    ("Brave", "~/Library/Application Support/BraveSoftware/Brave-Browser"), ("Arc", "~/Library/Application Support/Arc/User Data"),
+    ("Chromium", "~/Library/Application Support/Chromium"),
+)
+VERSION_SUFFIX = re.compile(r"-\d+(?:\.\d+)*(?:[-+.][A-Za-z0-9.-]+)?\Z")
+
+
+def _folders(path: Path) -> list[str]:
+    try:
+        return sorted(entry.name for entry in os.scandir(path) if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."))
+    except OSError:
+        return []
+
+
+def _extension_name(folder: Path, fallback: str) -> str:
+    """The name from the extension's own description, when it states one in plain text. Nothing in it is run."""
+    for version in _folders(folder)[-1:]:
+        try:
+            manifest = folder / version / "manifest.json"
+            if manifest.stat().st_size <= MAX_PLIST:
+                name = json.loads(manifest.read_text(encoding="utf-8")).get("name")
+                if isinstance(name, str) and name.strip() and not name.startswith("__MSG_"):
+                    return " ".join(name.split())[:80]
+        except (OSError, ValueError, AttributeError):
+            pass
+    return fallback
+
+
+def _extensions(config: dict) -> list[dict]:
+    """Extensions of editors and browsers, by name. One that appears after the first run is a finding."""
+    current, places = {}, set()
+    for program, folder in EXTENSION_FOLDERS:
+        for name in _folders(Path(folder).expanduser()):
+            identity = VERSION_SUFFIX.sub("", name)
+            current[f"{program}:{identity}"] = ("installed", f"{identity} in {program}")
+            places.add(program)
+    for program, folder in BROWSERS:
+        base = Path(folder).expanduser()
+        for profile in _folders(base):
+            for identity in _folders(base / profile / "Extensions"):
+                shown = _extension_name(base / profile / "Extensions" / identity, identity)
+                current[f"{program}:{identity}"] = ("installed", f"{shown} in {program}")
+                places.add(program)
+        if len(current) > MAX_ITEMS * 2:
+            raise RuntimeError("Extensions: more entries than expected.")
+    config["_checked"] = f"Extensions known: {len(current)}" + (f", in {_some(sorted(places))}." if places else ".")
+    return _since_first_run(
+        config, current, "New editor or browser extension", "Editor or browser extension changed",
+        "Check that you installed it. An extension reads what the editor or browser shows. Remove it if in doubt, acknowledge it if it is yours.",
+    )
+
+
+CREDENTIAL_FILES = (
+    "~/.databrickscfg", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.aws/credentials", "~/.kube/config",
+    "~/.docker/config.json", "~/.config/gh/hosts.yml", "~/.terraform.d/credentials.tfrc.json",
+    "~/.azure/msal_token_cache.json", "~/.azure/service_principal_entries.json",
+)
+NOT_A_KEY = {"config", "authorized_keys", "known_hosts", "known_hosts.old", "environment"}
+
+
+def _credential_files(config: dict) -> list[dict]:
+    """Files that usually hold tokens or keys. Only their permissions are looked at, never their content."""
+    files = config.get("files", list(CREDENTIAL_FILES))
+    if not isinstance(files, list) or len(files) > 64 or not all(isinstance(item, str) and item for item in files):
+        raise ValueError("Credential files: files must be a list of up to 64 paths.")
+    paths = [Path(item).expanduser() for item in files]
+    try:
+        paths += [
+            Path(entry.path) for entry in os.scandir(Path("~/.ssh").expanduser())
+            if entry.is_file(follow_symlinks=False) and not entry.name.endswith(".pub") and entry.name not in NOT_A_KEY
+        ]
+    except OSError:
+        pass
+    found, findings = 0, []
+    for path in sorted(set(paths)):
+        try:
+            mode = path.stat().st_mode
+        except OSError:
+            continue
+        found += 1
+        if mode & 0o077:
+            findings.append({
+                "key": f"open:{path}", "severity": "medium", "title": "File with credentials is readable by others",
+                "action": f"Make it readable only by you: chmod 600 {path}",
+                "detail": f"{path} has the permissions {mode & 0o777:o}. Other users and programs running as them can read it.",
+            })
+    config["_checked"] = f"Files with credentials found: {found}. Readable by others: {len(findings)}. Their content is not read."
+    return findings
+
+
 def collect(config: dict) -> list[dict]:
     """Return what is pending, exposed or newly started, as findings the user can act on or acknowledge."""
+    more = {
+        "system_protection": _system_protection, "startup_files": _startup_files,
+        "extensions": _extensions, "credential_files": _credential_files,
+    }
+    if config["kind"] in more:
+        return more[config["kind"]](config)
     if config["kind"] == "trusted_certificates":
         return _trusted_certificates(config)
     if config["kind"] == "system_updates":

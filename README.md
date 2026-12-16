@@ -18,7 +18,11 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 | Installed software | Apps and command line tools on this Mac, write permissions on tool paths, signatures of apps you name | nothing extra |
 | Open ports | Programs that accept connections from other devices; you approve each one once | nothing extra |
 | Background items | Programs newly set up to start by themselves, or changed since the first run | nothing extra |
+| System protection | Whether FileVault, System Integrity Protection, Gatekeeper and the firewall are switched on | nothing extra |
+| Startup files | Changes to your shell profiles and to the keys allowed to log in, where unwanted software likes to settle | nothing extra |
 | Trusted certificates | Certificates this Mac was newly told to trust, which is how encrypted traffic gets read | nothing extra |
+| Extensions | New extensions in editors and Chromium-based browsers | nothing extra |
+| Credential files | Token and key files that others on this Mac can read; their content is never read | nothing extra |
 | Homebrew packages | Known vulnerabilities in installed formulae | Homebrew |
 | Python packages | Known vulnerabilities in what pip, pipx and uv installed, in your projects and for your user | OSV-Scanner |
 | Project dependencies | Known vulnerabilities and known malicious versions in lockfiles you name | OSV-Scanner |
@@ -56,7 +60,7 @@ Replace `hasanakhuy/macwarden` with the address of this repository. `enable` doe
 3. If [SwiftBar](https://github.com/swiftbar/SwiftBar) is installed, it sets up the shield in the menu bar.
 4. It waits for the first report and opens the overview.
 
-Without further options Macwarden checks pending system updates, the installed apps and command line tools, open ports, background items, trusted certificates and, if the tools are present, the Homebrew packages and the installed Python packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
+Without further options Macwarden checks pending system updates, the installed apps and command line tools, open ports, background items, startup files, trusted certificates, the protections of macOS, extensions, the permissions of credential files and, if the tools are present, the Homebrew packages and the installed Python packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
 
 ```sh
 brew install gitleaks osv-scanner

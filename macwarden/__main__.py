@@ -54,6 +54,14 @@ DEMO = {
     }],
     "background-items": [],
     "trusted-certificates": [],
+    "system-protection": [],
+    "startup-files": [],
+    "extensions": [],
+    "credential-files": [{
+        "key": "demo-open", "severity": "medium", "title": "File with credentials is readable by others",
+        "action": "Make it readable only by you: chmod 600 ~/.netrc",
+        "detail": "~/.netrc has the permissions 644. Other users and programs running as them can read it.",
+    }],
     "system-updates": [],
     "domain-mx": [],
 }
@@ -65,6 +73,10 @@ DEMO_CHECKED = {
     "background-items": "Background items compared with the state of the first run: 14, in 3 folders.",
     "system-updates": "macOS last looked for updates on 2026-12-16. Updates waiting: 0. Automatic updates are switched on.",
     "python-packages": "Installed packages read: 212, in 2 environments (shop/.venv, venvs/black).",
+    "system-protection": "Switched on: FileVault, System Integrity Protection, Gatekeeper, The firewall.",
+    "startup-files": "Files compared with the state of the first run: 3 (.gitconfig, .zprofile, .zshrc).",
+    "extensions": "Extensions known: 14, in Chrome, VS Code.",
+    "credential-files": "Files with credentials found: 5. Readable by others: 1. Their content is not read.",
 }
 DEMO_SOURCES = [
     {"kind": "mac_inventory", "name": "mac-apps-cli", "interval_minutes": 1440},
@@ -74,6 +86,10 @@ DEMO_SOURCES = [
     {"kind": "open_ports", "name": "open-ports", "interval_minutes": 15},
     {"kind": "background_items", "name": "background-items", "interval_minutes": 15},
     {"kind": "trusted_certificates", "name": "trusted-certificates", "interval_minutes": 60},
+    {"kind": "system_protection", "name": "system-protection", "interval_minutes": 60},
+    {"kind": "startup_files", "name": "startup-files", "interval_minutes": 15},
+    {"kind": "extensions", "name": "extensions", "interval_minutes": 60},
+    {"kind": "credential_files", "name": "credential-files", "interval_minutes": 60},
     {"kind": "python_packages", "name": "python-packages", "interval_minutes": 1440, "roots": ["/example/shop/.venv"]},
     {"kind": "dns", "name": "domain-mx", "interval_minutes": 60, "hostname": "company.example", "record_type": "MX"},
     {"kind": "gitleaks", "name": "git-shop", "interval_minutes": 1440, "path": "/example/shop"},

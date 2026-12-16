@@ -16,6 +16,26 @@
       "kind": "trusted_certificates",
       "name": "trusted-certificates",
       "interval_minutes": 60
+    },
+    {
+      "kind": "system_protection",
+      "name": "system-protection",
+      "interval_minutes": 60
+    },
+    {
+      "kind": "startup_files",
+      "name": "startup-files",
+      "interval_minutes": 15
+    },
+    {
+      "kind": "credential_files",
+      "name": "credential-files",
+      "interval_minutes": 60
+    },
+    {
+      "kind": "extensions",
+      "name": "extensions",
+      "interval_minutes": 60
     }
   ]
 }

@@ -307,6 +307,10 @@ SUBJECTS = {
     "background_items": "Watches for new or changed programs that start by themselves",
     "gitleaks": "Searches the Git history for credentials",
     "trusted_certificates": "Watches which certificates this Mac is told to trust",
+    "system_protection": "Checks that the protections of macOS are switched on",
+    "startup_files": "Watches the files that run when you open a terminal or connect",
+    "extensions": "Watches for new extensions in editors and browsers",
+    "credential_files": "Checks who can read the files that hold your tokens and keys",
     "python_packages": "Looks for known vulnerabilities in installed Python packages",
     "osv": "Looks for known vulnerabilities in the packages your projects depend on",
 }
@@ -378,8 +382,9 @@ TIERS = (
     (3, "Additional", "Your own projects and domains."),
 )
 TIER_OF = {
-    "system_updates": 1, "open_ports": 1, "background_items": 1, "trusted_certificates": 1,
-    "mac_inventory": 2, "homebrew": 2, "python_packages": 2,
+    "system_protection": 1, "system_updates": 1, "open_ports": 1, "background_items": 1, "startup_files": 1,
+    "trusted_certificates": 1,
+    "mac_inventory": 2, "homebrew": 2, "python_packages": 2, "extensions": 2, "credential_files": 2,
     "osv": 3, "gitleaks": 3, "dns": 3,
 }
 EXPLAIN = {
@@ -388,6 +393,10 @@ EXPLAIN = {
     "background_items": "Compared with the state of the first run, because this is how unwanted software makes itself stay.",
     "trusted_certificates": "Compared with the state of the first run. A certificate you did not add can let someone read your encrypted traffic. Only the names are compared.",
     "python_packages": "Reads which packages pip, pipx and uv installed, in your projects and for your user, and compares them with the public vulnerability database. Nothing is imported or run.",
+    "system_protection": "FileVault, System Integrity Protection, Gatekeeper and the firewall. A switch like these can flip with an update or an installer, and nothing else tells you.",
+    "startup_files": "Compared with the state of the first run. A line added to your shell profile or to the keys allowed to log in is how unwanted software comes back without an entry among the background items.",
+    "extensions": "Compared with the state of the first run, by name. An extension sees what the editor or browser shows, and one you did not install is worth a look.",
+    "credential_files": "Looks only at the permissions of files such as .databrickscfg, .netrc and your private SSH keys. Their content is never read.",
     "mac_inventory": "Looks for paths that others can write to and at the code signature of apps you name. Nothing that is found gets started.",
     "homebrew": "Homebrew does the lookup and fetches the public vulnerability database for it.",
     "osv": "Compared with the public vulnerability database. A known malicious version is urgent, a known vulnerability is not.",

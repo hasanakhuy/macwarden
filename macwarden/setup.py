@@ -232,6 +232,9 @@ def add_local_checks(config_path, *, homebrew=False, verify_apps=(), python=Fals
         additions.append({"kind": "background_items", "name": "background-items", "interval_minutes": 15})
     if "trusted_certificates" not in kinds:
         additions.append({"kind": "trusted_certificates", "name": "trusted-certificates", "interval_minutes": 60})
+    for kind, minutes in (("system_protection", 60), ("startup_files", 15), ("credential_files", 60), ("extensions", 60)):
+        if kind not in kinds:
+            additions.append({"kind": kind, "name": kind.replace("_", "-"), "interval_minutes": minutes})
     roots = python_roots(sources) if python else []
     if roots and "python_packages" not in kinds:
         additions.append({
