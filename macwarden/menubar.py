@@ -16,6 +16,8 @@ SWIFTBAR_ID = "com.ameba.SwiftBar"
 RED, AMBER, GREEN, GREY = "#d0342c,#ff6b5e", "#b37400,#f0c060", "#1f8f5f,#5fd39f", "#8e8e93"
 SOURCE_MARKS = {"ok": ("checkmark.circle.fill", GREEN), "waiting": ("clock", GREY), "error": ("xmark.circle.fill", RED)}
 STALE_AFTER = 45 * 60
+# SwiftBar redraws every 15 seconds. A longer pause means the Mac slept or SwiftBar was not running.
+AWAKE_GAP = 120
 LABELS = {"ok": "healthy", "waiting": "not checked yet", "error": "failed"}
 HEADER = """#!/bin/bash
 # <swiftbar.title>Macwarden</swiftbar.title>
@@ -50,6 +52,26 @@ def line(text, **options):
 def shield(state, text=""):
     """The title line: the Macwarden shield in the colour of the state, optionally followed by a count."""
     return line(text, image=IMAGES[state])
+
+
+def awake_since(state, now):
+    """When the current stretch of regular redraws began. The background service does not run while the
+    Mac sleeps, so an old report right after waking is no sign of a problem."""
+    marker = Path(state) / "menubar-seen"
+    try:
+        began, seen = (int(part) for part in marker.read_text(encoding="ascii").split())
+    except (OSError, ValueError):
+        began = seen = None
+    if seen is None or not 0 <= now - seen <= AWAKE_GAP or began > seen:
+        began = now
+    try:
+        if marker.is_symlink():
+            return 0
+        marker.write_text(f"{began} {now}", encoding="ascii")
+    except OSError:
+        # Without the marker a pause cannot be told from a silent service, so the warning stays as it was.
+        return 0
+    return began
 
 
 def actions(report, launcher):
@@ -87,7 +109,7 @@ def render(state, launcher=None, now=None):
     # SwiftBar redraws right after a click and then every 15 seconds, so the word is visible for a moment
     # even when a background check finishes between two redraws.
     checked = "checked" if recent("manual-done", 30) else ""
-    stale = now - generated > STALE_AFTER
+    stale = now - max(generated, awake_since(state, now)) > STALE_AFTER
     urgent, failed = status.get("urgent", 0), status.get("failed", 0)
 
     if running:

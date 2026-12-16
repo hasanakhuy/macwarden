@@ -274,7 +274,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(set(IMAGES.values())), 4)
         self.assertIn("High: DNS / differs (company.example MX)", alarm)
         self.assertEqual(sum(text.count("|") > 1 for text in alarm.splitlines()), 0)
-        self.assertIn("Is the agent still running?", menubar.render(state, launcher, now + 3600))
+        # Right after a pause, such as sleep, an old report is expected. The warning comes only when the
+        # Mac has been awake long enough for a run and still none arrived.
+        later = now + 3600
+        self.assertNotIn("Is the agent still running?", menubar.render(state, launcher, later))
+        for moment in range(later + 60, later + menubar.STALE_AFTER, 60):
+            self.assertNotIn("Is the agent still running?", menubar.render(state, launcher, moment))
+        self.assertIn("Is the agent still running?", menubar.render(state, launcher, later + menubar.STALE_AFTER + 60))
+        (state / "menubar-seen").unlink()
         # A finished manual check is visible in the menu bar for a moment, a running one as long as it runs.
         (state / "manual-done").touch()
         done = menubar.render(state, launcher)

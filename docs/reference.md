@@ -41,7 +41,7 @@ For scanners you can give an absolute path under `executable` and a time limit u
 
 `enable` copies the program into `runtime` in the data directory and loads a LaunchAgent, `~/Library/LaunchAgents/local.macwarden.plist`, that runs `macwarden run` at login and every 15 minutes. The copy is checked for changes every time you run `enable`. Logs go to `launchd.log` and `launchd-error.log` in the data directory. If a repository sits in a folder macOS protects, such as Documents, macOS asks for access on the first run.
 
-The menu bar item is a small launcher in SwiftBar's plugin folder. It only reads `status.json`, which every run writes next to the overview. If SwiftBar has no plugin folder yet, Macwarden uses `~/Library/Macwarden-MenuBar` and registers it. Never choose a project folder as the plugin folder: SwiftBar treats every file in it as a plugin.
+The menu bar item is a small launcher in SwiftBar's plugin folder. It only reads `status.json`, which every run writes next to the overview. To tell a sleeping Mac from a silent service it notes the time of its last redraw in `menubar-seen`. If SwiftBar has no plugin folder yet, Macwarden uses `~/Library/Macwarden-MenuBar` and registers it. Never choose a project folder as the plugin folder: SwiftBar treats every file in it as a plugin.
 
 ## Commands
 

@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.8.1 - 2026-12-16
+
+### Fixed
+
+- The menu bar item no longer asks whether the agent is still running right after the Mac wakes up. The warning appears when the Mac has been awake for 45 minutes without a new report.
+
 ## 0.8.0 - 2026-12-16
 
 ### Added
