@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.3.0 - 2026-12-16
+
+### Added
+
+- `system_updates`: reports updates for macOS that are waiting, using what macOS found on its own last check. A macOS update that has waited for a week becomes urgent. It also reports when automatic updates are partly switched off or macOS has not checked for two weeks. `macwarden enable --defaults` adds it to an existing configuration.
+
 ## 0.2.0 - 2026-12-15
 
 Smaller on purpose. Everything that handled credentials or spoke to remote services is gone, about a fifth of the code.

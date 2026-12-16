@@ -11,6 +11,7 @@ Every source needs a unique `name` and a `kind`. `interval_minutes` sets how oft
 | Kind | What it checks | Options and limits |
 |---|---|---|
 | `mac_inventory` | Installed apps and command line tools: tool paths that others can write to, and the signatures of apps you list. | `verify_apps` takes exact app names or bundle IDs for the signature check. Nothing found is executed. |
+| `system_updates` | Updates that macOS itself has found and not installed yet, and the automatic update switches. | Read from the update settings of macOS; Macwarden contacts no update server. A macOS update turns urgent after `urgent_after_days` (default 7). Other updates, such as the command line tools, stay at medium. |
 | `open_ports` | Programs of your user that listen on a network port reachable from other devices. Ports bound to localhost are ignored. | Every such program is a finding until you acknowledge it, so each one is approved once. Read with `lsof`; programs of other users are not visible without administrator rights. |
 | `background_items` | LaunchAgents and LaunchDaemons that were added or changed since the first run. | The first run records what exists and reports nothing. `folders` replaces the three standard folders. |
 | `homebrew` | Known vulnerabilities in installed formulae through `brew vulns`. Casks are not covered. | Homebrew cannot check formulae without a usable source address and then calls the run incomplete. With `"tolerate_skipped": true` such a run counts as complete and the gap appears as a low-severity note. |

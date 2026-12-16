@@ -79,6 +79,8 @@ def add_local_checks(config_path, *, homebrew=False, verify_apps=()):
             "kind": "mac_inventory", "name": "mac-apps-cli", "interval_minutes": 1440,
             "verify_apps": list(dict.fromkeys(verify_apps)),
         })
+    if "system_updates" not in kinds:
+        additions.append({"kind": "system_updates", "name": "system-updates", "interval_minutes": 60})
     if "open_ports" not in kinds:
         additions.append({"kind": "open_ports", "name": "open-ports", "interval_minutes": 15})
     if "background_items" not in kinds:

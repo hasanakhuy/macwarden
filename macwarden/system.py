@@ -1,4 +1,4 @@
-"""Read-only checks of what this Mac exposes and starts: listening network ports and background items."""
+"""Read-only checks of this Mac itself: pending system updates, listening network ports and background items."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import json
 import os
 import plistlib
 import subprocess
+import time
+from calendar import timegm
 from pathlib import Path
 
 LSOF = "/usr/sbin/lsof"
@@ -19,6 +21,12 @@ KNOWN_LISTENERS = {
 ITEM_FOLDERS = ("~/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons")
 MAX_ITEMS = 500
 MAX_PLIST = 256 * 1024
+UPDATE_SETTINGS = "/Library/Preferences/com.apple.SoftwareUpdate.plist"
+UPDATE_SWITCHES = {
+    "AutomaticCheckEnabled": "macOS does not look for updates by itself",
+    "CriticalUpdateInstall": "Security responses and system files are not installed automatically",
+    "ConfigDataInstall": "Security responses and system files are not installed automatically",
+}
 
 
 def listening(output: str) -> list[tuple[str, str]]:
@@ -148,8 +156,73 @@ def _background_items(config: dict) -> list[dict]:
     return findings
 
 
+def _system_updates(config: dict) -> list[dict]:
+    """Reads what macOS itself found on its last update check. Macwarden contacts no update server."""
+    days = config.get("urgent_after_days", 7)
+    if type(days) is not int or not 0 <= days <= 90:
+        raise ValueError("System updates: urgent_after_days must be between 0 and 90.")
+    try:
+        with open(config.get("settings_file", UPDATE_SETTINGS), "rb") as file:
+            settings = plistlib.loads(file.read(MAX_PLIST * 8))
+        if not isinstance(settings, dict):
+            raise ValueError
+    except Exception:  # noqa: BLE001 - missing, unreadable or not a plist: all mean the check cannot say anything
+        raise RuntimeError("System updates: the update settings of macOS could not be read.") from None
+    now = int(time.time())
+    memory = _memory(config)
+    try:
+        seen = json.loads(memory.read_text(encoding="utf-8"))["known"]
+        if not isinstance(seen, dict):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        seen = {}
+    findings, pending = [], {}
+    updates = settings.get("RecommendedUpdates")
+    for update in updates if isinstance(updates, list) else []:
+        if not isinstance(update, dict):
+            continue
+        name = " ".join(str(update.get("Display Name") or "Update").split())
+        version = str(update.get("Display Version") or "")
+        label = name if version and version in name else f"{name} {version}".strip()
+        first = seen.get(label) if type(seen.get(label)) is int else now
+        pending[label] = first
+        waiting = max(0, (now - first) // 86400)
+        system = name.lower().startswith("macos") or update.get("MobileSoftwareUpdate") in (1, True)
+        findings.append({
+            "key": f"update:{label}",
+            # An operating system update that has been waiting for a week is urgent. Everything else can wait a little.
+            "severity": "high" if system and waiting >= days else "medium",
+            "title": "macOS update is waiting" if system else "Software update is waiting",
+            "action": "Install it in System Settings under General, Software Update, and restart if asked.",
+            "detail": f"{label} is available" + (f" and has been waiting for {waiting} days." if waiting else "."),
+        })
+    if pending != seen:
+        _save(memory, pending)
+    off = sorted({text for key, text in UPDATE_SWITCHES.items() if settings.get(key) in (0, False)})
+    for text in off:
+        findings.append({
+            "key": f"setting:{text}", "severity": "medium", "title": "Automatic updates are partly switched off",
+            "action": "Switch it on in System Settings under General, Software Update, Automatic Updates.",
+            "detail": text + ".",
+        })
+    checked = settings.get("LastSuccessfulDate")
+    try:
+        idle = (now - timegm(checked.timetuple())) // 86400
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        idle = None
+    if idle is not None and idle >= 14:
+        findings.append({
+            "key": "stale-check", "severity": "medium", "title": "macOS has not checked for updates lately",
+            "action": "Open System Settings, General, Software Update once, so macOS checks again.",
+            "detail": f"The last successful update check was {idle} days ago.",
+        })
+    return findings
+
+
 def collect(config: dict) -> list[dict]:
-    """Return what is exposed or newly started, as findings the user can acknowledge."""
+    """Return what is pending, exposed or newly started, as findings the user can act on or acknowledge."""
+    if config["kind"] == "system_updates":
+        return _system_updates(config)
     if config["kind"] == "open_ports":
         return _open_ports(config)
     if config["kind"] == "background_items":

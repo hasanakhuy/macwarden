@@ -47,6 +47,7 @@ DEMO = {
         "detail": "node listens on port 4321 on all network interfaces.",
     }],
     "background-items": [],
+    "system-updates": [],
     "domain-mx": [],
 }
 
@@ -55,6 +56,7 @@ DEMO_SOURCES = [
     {"kind": "mac_inventory", "name": "mac-apps-cli", "interval_minutes": 1440},
     {"kind": "osv", "name": "packages", "interval_minutes": 1440, "lockfiles": ["/example/shop/package-lock.json"]},
     {"kind": "homebrew", "name": "homebrew", "interval_minutes": 1440},
+    {"kind": "system_updates", "name": "system-updates", "interval_minutes": 60},
     {"kind": "open_ports", "name": "open-ports", "interval_minutes": 15},
     {"kind": "background_items", "name": "background-items", "interval_minutes": 15},
     {"kind": "dns", "name": "domain-mx", "interval_minutes": 60, "hostname": "company.example", "record_type": "MX"},

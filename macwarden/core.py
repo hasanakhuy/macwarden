@@ -15,7 +15,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 LEVELS = {"low": 10, "medium": 20, "high": 30, "critical": 40}
 LABELS = {10: "Low", 20: "Medium", 30: "High", 40: "Critical"}
-KINDS = {"osv", "gitleaks", "homebrew", "mac_inventory", "open_ports", "background_items", "dns"}
+KINDS = {"osv", "gitleaks", "homebrew", "mac_inventory", "system_updates", "open_ports", "background_items", "dns"}
 # Source kinds of earlier versions. "enable" drops them from a configuration instead of failing on it.
 RETIRED_KINDS = {
     "event_file", "website", "advisory_inventory", "mac_defender_health", "microsoft_defender", "entra_audit", "entra_risk",
@@ -250,7 +250,7 @@ def collect(source):
     if kind == "mac_inventory":
         from . import mac_inventory
         return mac_inventory.collect(source)
-    if kind in {"open_ports", "background_items"}:
+    if kind in {"system_updates", "open_ports", "background_items"}:
         from . import system
         return system.collect(source)
     from . import external
@@ -258,7 +258,7 @@ def collect(source):
 
 
 # Sources that finish within seconds. A quick run checks them right away, all others only when due.
-LIGHT_KINDS = frozenset({"dns", "open_ports", "background_items"})
+LIGHT_KINDS = frozenset({"dns", "system_updates", "open_ports", "background_items"})
 
 
 def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect):

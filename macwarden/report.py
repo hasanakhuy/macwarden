@@ -232,6 +232,7 @@ def routine_rows(events):
 SUBJECTS = {
     "mac_inventory": "Installed apps and command line tools on this Mac",
     "homebrew": "Known vulnerabilities in Homebrew packages",
+    "system_updates": "Updates for macOS that are waiting to be installed",
     "open_ports": "Programs that accept connections from the network",
     "background_items": "New or changed programs that start by themselves",
 }

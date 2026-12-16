@@ -14,6 +14,7 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 
 | Area | What Macwarden checks | Needs |
 |---|---|---|
+| System updates | macOS updates that are waiting, and whether automatic updates are on | nothing extra |
 | Installed software | Apps and command line tools on this Mac, write permissions on tool paths, signatures of apps you name | nothing extra |
 | Open ports | Programs that accept connections from other devices; you approve each one once | nothing extra |
 | Background items | Programs newly set up to start by themselves, or changed since the first run | nothing extra |
@@ -53,7 +54,7 @@ Replace `hasanakhuy/macwarden` with the address of this repository. `enable` doe
 3. If [SwiftBar](https://github.com/swiftbar/SwiftBar) is installed, it sets up the shield in the menu bar.
 4. It waits for the first report and opens the overview.
 
-Without further options Macwarden checks the installed apps and command line tools, open ports, background items and, if present, the Homebrew packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
+Without further options Macwarden checks pending system updates, the installed apps and command line tools, open ports, background items and, if present, the Homebrew packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
 
 ```sh
 brew install gitleaks osv-scanner

@@ -329,7 +329,7 @@ class MonitorTests(unittest.TestCase):
         document = json.loads(config.read_text(encoding="utf-8"))
         self.assertEqual(
             [source["kind"] for source in document["collectors"]],
-            ["mac_inventory", "open_ports", "background_items"],
+            ["mac_inventory", "system_updates", "open_ports", "background_items"],
         )
         self.assertIs(document["local_notify"], True)
         plist = home / "Library" / "LaunchAgents" / "local.macwarden.plist"
@@ -542,6 +542,44 @@ class FakeSystem:
 
 
 class SourceTests(unittest.TestCase):
+    def test_system_updates_come_from_what_macos_found_and_turn_urgent_after_a_week(self):
+        import datetime
+        from macwarden import system
+        with tempfile.TemporaryDirectory() as location:
+            settings, state = Path(location) / "SoftwareUpdate.plist", Path(location) / "state"
+            state.mkdir()
+            source = {"kind": "system_updates", "name": "system-updates", "settings_file": str(settings), "_state_dir": str(state)}
+            now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+            def write(**values):
+                settings.write_bytes(plistlib.dumps({"LastSuccessfulDate": now, "AutomaticDownload": 1, **values}, fmt=plistlib.FMT_BINARY))
+
+            with self.assertRaisesRegex(RuntimeError, "could not be read"):
+                system.collect(source)
+            write(RecommendedUpdates=[])
+            self.assertEqual(system.collect(source), [])
+            write(RecommendedUpdates=[
+                {"Display Name": "macOS\u00a027.3", "Display Version": "27.3", "MobileSoftwareUpdate": 1},
+                {"Display Name": "Command Line Tools for Xcode 27.3", "Display Version": "27.3", "Product Key": "142-28105"},
+            ])
+            found = system.collect(source)
+            self.assertEqual([(item["title"], item["severity"]) for item in found],
+                             [("macOS update is waiting", "medium"), ("Software update is waiting", "medium")])
+            self.assertEqual(found[0]["detail"], "macOS 27.3 is available.")
+            # Eight days later the operating system update is urgent, the tools update is not.
+            with patch.object(system.time, "time", return_value=time.time() + 8 * 86400):
+                later = system.collect(source)
+            self.assertEqual([item["severity"] for item in later[:2]], ["high", "medium"])
+            self.assertIn("waiting for 8 days", later[0]["detail"])
+            self.assertEqual(found[0]["key"], later[0]["key"])
+            # Installed: nothing is waiting. Switched-off automatic updates and an old check are reported.
+            write(RecommendedUpdates=[], CriticalUpdateInstall=0, ConfigDataInstall=0, AutomaticCheckEnabled=False,
+                  LastSuccessfulDate=now - datetime.timedelta(days=20))
+            titles = [item["title"] for item in system.collect(source)]
+            self.assertEqual(titles, ["Automatic updates are partly switched off"] * 2 + ["macOS has not checked for updates lately"])
+            write(RecommendedUpdates="broken", LastSuccessfulDate="broken")
+            self.assertEqual(system.collect(source), [])
+
     def test_open_ports_reports_what_other_machines_can_reach(self):
         from macwarden import system
         output = (

@@ -4,6 +4,11 @@
   "local_notify": true,
   "collectors": [
     {
+      "kind": "system_updates",
+      "name": "system-updates",
+      "interval_minutes": 60
+    },
+    {
       "kind": "mac_inventory",
       "name": "mac-apps-cli",
       "interval_minutes": 1440,
