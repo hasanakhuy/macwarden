@@ -91,7 +91,7 @@ summary::-webkit-details-marker { display: none; }
 .more > summary { margin-top: .8rem; padding: .75rem 1.1rem; background: var(--tile); border: 1px solid var(--line); border-radius: .9rem; font-weight: 650; }
 .more > summary::after { content: " show"; color: var(--link); font-weight: 400; }
 .more[open] > summary::after { content: " hide"; }
-.sources { margin-top: .8rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr)); gap: .9rem; }
+.sources { margin-top: .6rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr)); gap: .9rem; }
 .source { display: flex; flex-direction: column; gap: .55rem; }
 .source header { display: flex; align-items: center; gap: .55rem; }
 .source .dot { flex: none; width: .62rem; height: .62rem; border-radius: 50%; background: var(--tone); }
@@ -100,9 +100,26 @@ summary::-webkit-details-marker { display: none; }
 .state-ok { --tone: var(--calm); --wash: var(--calm-wash); }
 .state-waiting { --tone: var(--quiet); --wash: var(--quiet-wash); }
 .state-error { --tone: var(--alarm); --wash: var(--alarm-wash); }
+.state-open { --tone: var(--warn); --wash: var(--warn-wash); }
+.tier { margin-top: 1.4rem; font-size: 1rem; font-weight: 700; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; }
+.tier span { color: var(--muted); font-size: .86rem; font-weight: 400; }
+.source { position: relative; }
+.source:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.detail { position: absolute; z-index: 5; top: calc(100% + .55rem); left: -1px; right: -1px; background: var(--tile); border: 1px solid var(--line);
+    border-radius: .9rem; padding: .95rem 1.1rem; font-size: .88rem; box-shadow: 0 .6rem 1.6rem rgb(0 0 0 / .16);
+    opacity: 0; visibility: hidden; transition: opacity .12s ease, visibility .12s; }
+.detail::before { content: ""; position: absolute; top: -.42rem; left: 1.5rem; width: .75rem; height: .75rem; background: inherit;
+    border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: rotate(45deg); }
+.source:hover, .source:focus { z-index: 6; }
+.source:hover .detail, .source:focus .detail { opacity: 1; visibility: visible; }
+.detail p { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .detail { transition: none; } }
+@media (hover: none) { .detail { position: static; opacity: 1; visibility: visible; box-shadow: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .7rem 0 0; }
+    .detail::before { display: none; } }
 .source .about { color: var(--muted); font-size: .9rem; flex: 1; }
+.source .when { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 .source .problem { color: var(--alarm); font-size: .86rem; overflow-wrap: anywhere; }
-.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .8rem; padding-top: .7rem; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .8rem; margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .facts dt { color: var(--muted); font-size: .76rem; }
 .facts dd { font-size: .92rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .foot { margin-top: 2.5rem; color: var(--muted); font-size: .84rem; max-width: 46rem; }
@@ -162,14 +179,15 @@ def ack_hint(events):
     return f'<p class="ack">Acknowledge with <code>macwarden ack {numbers}</code></p>'
 
 
-def urgent_cards(groups):
+def urgent_cards(groups, names=None):
+    names = names or {}
     cards = []
     for group in groups:
         lead = group[0]
-        sources = sorted({event["source"] for event in group})
+        sources = sorted({names.get(event["source"], event["source"]) for event in group})
         notes = []
         for event in group:
-            pieces = [f"#{event['id']}", esc(event["source"])]
+            pieces = [f"#{event['id']}"]
             if event["asset"]:
                 pieces.append(esc(event["asset"]))
             if event["occurred_at"]:
@@ -199,8 +217,9 @@ def routine_bundles(events):
     return bundles
 
 
-def routine_rows(events):
+def routine_rows(events, names=None):
     """Groups medium and low findings per package or per title into one expandable row."""
+    names = names or {}
     bundles = routine_bundles(events)
     rows = []
     for (level, source, title, name, version), members in sorted(
@@ -215,7 +234,7 @@ def routine_rows(events):
             )
         else:
             what = esc(title)
-            count = esc(source)
+            count = esc(names.get(source, source))
             items = "".join(
                 f'<li>#{event["id"]} <span class="ref">{esc(event["detail"] or "No further details.")}</span>'
                 f'{" " + safe_link(event["url"], "Source") if event["url"] else ""}</li>'
@@ -235,20 +254,34 @@ SUBJECTS = {
     "system_updates": "Updates for macOS that are waiting to be installed",
     "open_ports": "Programs that accept connections from the network",
     "background_items": "New or changed programs that start by themselves",
+    "gitleaks": "Credentials in the Git history",
+    "osv": "Known vulnerabilities in the packages",
 }
 
 
 def subject(collector):
-    """Says in a phrase what the source checks."""
+    """Says in a phrase what the source checks. The name of the repository or domain is the title, so it is not repeated here."""
     kind = collector.get("kind")
     if kind == "dns":
-        return f'{collector.get("record_type", "DNS")} records of the domain {collector.get("hostname", "")}'
-    if kind == "gitleaks":
-        return f'Credentials in the Git history of {Path(str(collector.get("path", ""))).name}'
-    if kind == "osv":
-        folders = sorted({Path(str(item)).parent.name for item in collector.get("lockfiles", [])})
-        return "Known vulnerabilities in the packages of " + (", ".join(folders) or "the lockfiles")
+        record = collector.get("record_type", "DNS")
+        return {"MX": "Mail servers of the domain", "NS": "Name servers of the domain"}.get(record, f"{record} records of the domain")
     return SUBJECTS.get(kind, "Custom check")
+
+
+def label(collector):
+    """The title of a source: the folder name of the repository or the domain itself, exactly as the user knows it."""
+    kind = collector.get("kind")
+    if kind == "gitleaks" and collector.get("path"):
+        return Path(str(collector["path"])).name
+    if kind == "osv" and collector.get("lockfiles"):
+        return ", ".join(sorted({Path(str(item)).parent.name for item in collector["lockfiles"]}))
+    if kind == "dns" and collector.get("hostname"):
+        return f'{collector["hostname"]} {collector.get("record_type", "")}'.strip()
+    return collector.get("name", "")
+
+
+def labels(collectors):
+    return {item.get("name"): label(item) or item.get("name") for item in collectors or []}
 
 
 def rhythm(minutes):
@@ -279,46 +312,91 @@ def brief(value, now=None):
     return moment.strftime("%H:%M" if moment.date() == today else "%d %b %H:%M")
 
 
-def source_rows(sources, collectors=None, now=None, open_counts=None):
-    """One tile per source: what it checks, how often, when last, when again and how much is open."""
+# How much a check matters, as the three groups of the overview. "priority" on a source overrides it.
+TIERS = (
+    (1, "Most important", "This Mac itself. A finding here deserves a look the same day."),
+    (2, "Important", "The software installed on it."),
+    (3, "Additional", "Your own projects and domains."),
+)
+TIER_OF = {
+    "system_updates": 1, "open_ports": 1, "background_items": 1,
+    "mac_inventory": 2, "homebrew": 2,
+    "osv": 3, "gitleaks": 3, "dns": 3,
+}
+EXPLAIN = {
+    "system_updates": "Uses what macOS found on its own last check and contacts no update server. A macOS update turns urgent after a few days.",
+    "open_ports": "Each one is a finding until you acknowledge it, so every listener is approved once. Programs that only listen on this Mac itself are left out.",
+    "background_items": "Compared with the state of the first run, because this is how unwanted software makes itself stay.",
+    "mac_inventory": "Looks for paths that others can write to and at the code signature of apps you name. Nothing that is found gets started.",
+    "homebrew": "Homebrew does the lookup and fetches the public vulnerability database for it.",
+    "osv": "Compared with the public vulnerability database. A known malicious version is urgent, a known vulnerability is not.",
+    "gitleaks": "Between full scans only new commits are searched. Findings are stored without the secret itself.",
+    "dns": "Compared with the records you expect. A change can mean that mail or the whole domain is being redirected.",
+}
+
+
+def source_tile(source, collector, now, findings):
+    """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works and its schedule."""
+    count = len(findings)
+    urgent = sum(event["level"] >= 30 for event in findings)
+    if source["error"]:
+        status, state = "Failed", "error"
+    elif source["last_success"] is None:
+        status, state = "Pending", "waiting"
+    elif urgent:
+        status, state = f"{urgent} urgent", "error"
+    elif count:
+        status, state = f"{count} open", "open"
+    else:
+        status, state = "Healthy", "ok"
+    about = f'<p class="about">{esc(subject(collector))}</p>' if collector else ""
+    problem = f'<p class="problem">{esc(source["error"])}</p>' if source["error"] else ""
+    checked = f'<p class="when">Checked {esc(brief(source["last_success"], now))}</p>' if source["last_success"] is not None else '<p class="when">Not checked yet</p>'
+    detail = ""
+    explanation = EXPLAIN.get(collector.get("kind")) if collector else None
+    if explanation:
+        minutes = collector.get("interval_minutes", 30)
+        facts = [("Schedule", rhythm(minutes))]
+        attempt = field(source, "last_attempt")
+        if attempt is not None:
+            moment = attempt + minutes * 60
+            facts.append(("Due again", brief(moment, now) if now is None or moment > now else "on the next run"))
+        rows = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>" for label, value in facts)
+        detail = f'<div class="detail" role="note"><p>{esc(explanation)}</p><dl class="facts">{rows}</dl></div>'
+    return (
+        f'<article class="tile source state-{state}" tabindex="0"><header><span class="dot"></span>'
+        f'<h3>{esc(label(collector) if collector else source["name"])}</h3><span class="pill">{status}</span></header>'
+        f'{about}{problem}{checked}{detail}</article>'
+    )
+
+
+def source_rows(sources, collectors=None, now=None, events=()):
+    """The sources as tiles, grouped by how much they matter. Within a group, what needs attention comes first."""
     if not sources:
         return '<p class="empty">No source is configured.</p>'
     known = {item.get("name"): item for item in collectors or []}
-    open_counts = open_counts or {}
-    tiles = []
-    # What needs attention comes first: failed sources, then those with open findings, then the rest as configured.
-    ranked = sorted(sources, key=lambda item: (
-        0 if item["error"] else 1 if open_counts.get(item["name"]) else 2, -open_counts.get(item["name"], 0),
-    ))
-    for source in ranked:
-        if source["error"]:
-            status, state = "Failed", "error"
-        elif source["last_success"] is None:
-            status, state = "Pending", "waiting"
-        else:
-            status, state = "Healthy", "ok"
-        collector = known.get(source["name"])
-        about = f'<p class="about">{esc(subject(collector))}</p>' if collector else '<p class="about"></p>'
-        problem = f'<p class="problem">{esc(source["error"])}</p>' if source["error"] else ""
-        facts = []
-        if collector:
-            minutes = collector.get("interval_minutes", 30)
-            facts.append(("Schedule", rhythm(minutes)))
-            facts.append(("Last checked", brief(source["last_success"], now)))
-            attempt = field(source, "last_attempt")
-            if attempt is not None:
-                moment = attempt + minutes * 60
-                facts.append(("Due again", brief(moment, now) if now is None or moment > now else "on the next run"))
-        else:
-            facts.append(("Last checked", brief(source["last_success"], now)))
-        facts.append(("Open findings", str(open_counts.get(source["name"], 0))))
-        rows = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>" for label, value in facts)
-        tiles.append(
-            f'<article class="tile source state-{state}"><header><span class="dot"></span>'
-            f'<h3>{esc(source["name"])}</h3><span class="pill">{status}</span></header>'
-            f'{about}{problem}<dl class="facts">{rows}</dl></article>'
-        )
-    return f'<div class="sources">{"".join(tiles)}</div>'
+    by_source = {}
+    for event in events:
+        by_source.setdefault(event["source"], []).append(event)
+
+    def tier(source):
+        collector = known.get(source["name"]) or {}
+        return collector.get("priority") or TIER_OF.get(collector.get("kind"), 3)
+
+    def attention(source):
+        findings = by_source.get(source["name"], [])
+        worst = max((event["level"] for event in findings), default=0)
+        return (0 if source["error"] else 1 if worst >= 30 else 2 if findings else 3, -len(findings))
+
+    groups = []
+    for number, title, lede in TIERS:
+        members = sorted((source for source in sources if tier(source) == number), key=attention)
+        if not members:
+            continue
+        tiles = "".join(source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], [])) for item in members)
+        groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3><div class="sources">{tiles}</div>')
+    # Without configuration details, as in an old call, everything lands in one group without a heading.
+    return "".join(groups) if collectors else f'<div class="sources">{"".join(source_tile(item, None, now, by_source.get(item["name"], [])) for item in sources)}</div>'
 
 
 def verdict(urgent, routine, failed):
@@ -365,16 +443,14 @@ def write_report(
     low = [event for event in events if event["level"] < 20]
     failed = sum(bool(source["error"]) for source in sources)
     healthy = sum(source["last_success"] is not None and not source["error"] for source in sources)
-    medium_rows = routine_rows(medium) if medium else ""
-    low_rows = routine_rows(low) if low else ""
+    names = labels(collectors)
+    medium_rows = routine_rows(medium, names) if medium else ""
+    low_rows = routine_rows(low, names) if low else ""
     routine = len(routine_bundles(medium + low))
     tone, headline, also = verdict(len(urgent_groups), routine, failed)
     origin = "Demo with sample data" if demo else "local report"
     # An open tab reloads itself every five minutes. The demo stays static.
     refresh = "" if demo else '<meta http-equiv="refresh" content="300">'
-    open_counts = {}
-    for event in events:
-        open_counts[event["source"]] = open_counts.get(event["source"], 0) + 1
 
     figures = [
         figure("Urgent", len(urgent_groups), "alarm" if urgent_groups else ""),
@@ -383,7 +459,7 @@ def write_report(
     if acknowledged is not None:
         figures.append(figure("Acknowledged", acknowledged))
     figures.append(figure(
-        "Sources healthy", f'{healthy}<small> of {len(sources)}</small>',
+        "Checks working", f'{healthy}<small> of {len(sources)}</small>',
         "calm" if sources and healthy == len(sources) else "alarm" if failed else "",
     ))
     runs = [f'<span>Last run <b>{esc(brief(now, now))}</b></span>']
@@ -395,7 +471,7 @@ def write_report(
     if urgent_groups:
         sections.append(
             '<section aria-labelledby="urgent"><h2 id="urgent">Act now</h2>'
-            f'{urgent_cards(urgent_groups)}</section>'
+            f'{urgent_cards(urgent_groups, names)}</section>'
         )
     if medium:
         sections.append(
@@ -411,9 +487,9 @@ def write_report(
         )
     sections.append(
         '<section aria-labelledby="sources"><h2 id="sources">What is checked</h2>'
-        '<p class="lede">Each tile is one source with its schedule, its last check and when it is due again. '
-        'If the Mac sleeps, the agent catches up on the checks afterwards.</p>'
-        f'{source_rows(sources, collectors, now, open_counts)}</section>'
+        '<p class="lede">Each tile is one check and its state. Point at a tile, or tab to it, for a card with how the check works '
+        'and when it runs again. If the Mac sleeps, the agent catches up afterwards.</p>'
+        f'{source_rows(sources, collectors, now, events)}</section>'
     )
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -448,13 +524,14 @@ def write_report(
 def write_status(destination, events, sources, now, *, collectors=None):
     """Writes the state as a small JSON file. The menu bar item reads only this file."""
     known = {item.get("name"): item for item in collectors or []}
+    names = labels(collectors)
     urgent = list(group_events([event for event in events if event["level"] >= 30]).values())
     rows = []
     for source in sources:
         collector = known.get(source["name"], {})
         state = "error" if source["error"] else "waiting" if source["last_success"] is None else "ok"
         rows.append({
-            "name": source["name"], "state": state, "subject": subject(collector) if collector else "",
+            "name": names.get(source["name"], source["name"]), "state": state, "subject": subject(collector) if collector else "",
             "rhythm": rhythm(collector.get("interval_minutes", 30)) if collector else "",
             "last_success": source["last_success"],
         })
@@ -466,7 +543,7 @@ def write_status(destination, events, sources, now, *, collectors=None):
         "version": 1, "generated": now, "tone": tone, "headline": headline,
         "urgent": len(urgent), "routine": routine, "failed": failed,
         "open": [
-            {"level": LABELS[group[0]["level"]], "title": group[0]["title"], "source": group[0]["source"]}
+            {"level": LABELS[group[0]["level"]], "title": group[0]["title"], "source": names.get(group[0]["source"], group[0]["source"])}
             for group in urgent[:6]
         ],
         "sources": rows,

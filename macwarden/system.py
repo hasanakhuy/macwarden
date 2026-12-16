@@ -158,7 +158,7 @@ def _background_items(config: dict) -> list[dict]:
 
 def _system_updates(config: dict) -> list[dict]:
     """Reads what macOS itself found on its last update check. Macwarden contacts no update server."""
-    days = config.get("urgent_after_days", 7)
+    days = config.get("urgent_after_days", 3)
     if type(days) is not int or not 0 <= days <= 90:
         raise ValueError("System updates: urgent_after_days must be between 0 and 90.")
     try:
@@ -177,6 +177,8 @@ def _system_updates(config: dict) -> list[dict]:
     except (OSError, ValueError, KeyError, TypeError):
         seen = {}
     findings, pending = [], {}
+    offers = settings.get("FirstOfferDateDictionary")
+    offers = offers if isinstance(offers, dict) else {}
     updates = settings.get("RecommendedUpdates")
     for update in updates if isinstance(updates, list) else []:
         if not isinstance(update, dict):
@@ -185,12 +187,19 @@ def _system_updates(config: dict) -> list[dict]:
         version = str(update.get("Display Version") or "")
         label = name if version and version in name else f"{name} {version}".strip()
         first = seen.get(label) if type(seen.get(label)) is int else now
+        # macOS notes when it first offered an update. That is earlier than the first time Macwarden saw it.
+        for key, offered in offers.items() if version else ():
+            try:
+                if f"_patch_{version}_" in key:
+                    first = min(first, timegm(offered.timetuple()))
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
         pending[label] = first
         waiting = max(0, (now - first) // 86400)
         system = name.lower().startswith("macos") or update.get("MobileSoftwareUpdate") in (1, True)
         findings.append({
             "key": f"update:{label}",
-            # An operating system update that has been waiting for a week is urgent. Everything else can wait a little.
+            # An operating system update that has been waiting for some days is urgent. Everything else can wait a little.
             "severity": "high" if system and waiting >= days else "medium",
             "title": "macOS update is waiting" if system else "Software update is waiting",
             "action": "Install it in System Settings under General, Software Update, and restart if asked.",

@@ -235,13 +235,13 @@ class MonitorTests(unittest.TestCase):
             write_status(state / "status.json", events, sources, now, collectors=collectors)
             alarm = menubar.render(state, launcher, now)
         self.assertEqual(title(calm), f' | image="{IMAGES["ok"]}"')
-        self.assertIn("domain-mx: healthy", calm)
-        self.assertIn("MX records of the domain company.example. Hourly", calm)
+        self.assertIn("company.example MX: healthy", calm)
+        self.assertIn("Mail servers of the domain. Hourly", calm)
         self.assertIn(f'Quick check | bash="{launcher}" param1="quick" terminal="false" refresh="true"', calm)
         self.assertIn(f'Full check | bash="{launcher}" param1="full"', calm)
         self.assertEqual(title(alarm), f'1 | image="{IMAGES["alarm"]}"')
         self.assertEqual(len(set(IMAGES.values())), 4)
-        self.assertIn("High: DNS / differs (domain-mx)", alarm)
+        self.assertIn("High: DNS / differs (company.example MX)", alarm)
         self.assertEqual(sum(text.count("|") > 1 for text in alarm.splitlines()), 0)
         self.assertIn("Is the agent still running?", menubar.render(state, launcher, now + 3600))
         # A finished manual check is visible in the menu bar for a moment, a running one as long as it runs.
@@ -269,6 +269,44 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(developer._scan({"executable": str(tool)}, "gitleaks", [], cwd=self.directory).stdout, b"started\n")
         with self.assertRaisesRegex(RuntimeError, "not found"):
             developer._trusted(str(self.directory / "missing"), "gitleaks")
+
+    def test_tiles_are_grouped_by_importance_and_show_their_own_findings(self):
+        from macwarden.report import write_report
+        page = self.directory / "page.html"
+        collectors = [
+            {"kind": "dns", "name": "domain-mx", "interval_minutes": 60, "hostname": "company.example", "record_type": "MX"},
+            {"kind": "homebrew", "name": "homebrew", "interval_minutes": 1440},
+            {"kind": "open_ports", "name": "open-ports", "interval_minutes": 15},
+            {"kind": "system_updates", "name": "system-updates", "interval_minutes": 60},
+            {"kind": "gitleaks", "name": "git-shop", "interval_minutes": 1440, "path": "/x/shop", "priority": 1},
+        ]
+        names = [item["name"] for item in collectors]
+        with core.locked_state(self.directory / "db") as db:
+            for name in names:
+                core.record_snapshot(db, name, [], BASE_TIME)
+            core.record_snapshot(db, "system-updates", [{**event("update"), "title": "macOS update is waiting"}], BASE_TIME)
+            core.record_snapshot(db, "open-ports", [{**event("port", "medium"), "title": "Program accepts connections"}], BASE_TIME)
+            events, sources = view(db, names)
+            write_report(page, events, sources, BASE_TIME, collectors=collectors)
+        body = page.read_text(encoding="utf-8")
+        tiles = body[body.index('id="sources"'):]
+        order = [tiles.index(text) for text in (
+            "Most important", "<h3>system-updates</h3>", "<h3>open-ports</h3>", "<h3>shop</h3>",
+            "Important<span>", "<h3>homebrew</h3>", "Additional", "<h3>company.example MX</h3>",
+        )]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('state-error" tabindex="0"><header><span class="dot"></span><h3>system-updates</h3><span class="pill">1 urgent</span>', tiles)
+        self.assertIn('<h3>open-ports</h3><span class="pill">1 open</span>', tiles)
+        self.assertIn('<h3>homebrew</h3><span class="pill">Healthy</span>', tiles)
+        # The card on hover explains the check and its schedule. Findings are listed once, above, not again here.
+        self.assertNotIn("macOS update is waiting", tiles)
+        self.assertIn('<div class="detail" role="note">', tiles)
+        self.assertIn("so every listener is approved once", tiles)
+        config = self.directory / "priority.json"
+        config.write_text(json.dumps({"version": 1, "state_dir": str(self.directory / "s"),
+                                      "collectors": [{"kind": "dns", "name": "d", "priority": 4}]}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "priority"):
+            core.parse_config(config)
 
     def test_menu_bar_and_overview_count_open_items_the_same_way(self):
         from macwarden import menubar
@@ -480,11 +518,12 @@ class MonitorTests(unittest.TestCase):
             (agents / "com.unknown.helper.plist").write_bytes(plistlib.dumps({"Label": "com.unknown.helper", "Program": "/private/tmp/x"}))
             self.assertEqual(main(run), 0)
             body = report.read_text(encoding="utf-8")
-            self.assertEqual(body.count("New background item"), 1)
+            self.assertEqual(body.count('<span class="what">New background item</span>'), 1)
             self.assertIn("com.unknown.helper starts /private/tmp/x", body)
             self.assertEqual(main(["--config", str(config), "ack", "1"]), 0)
             # Acknowledging rewrites the overview and the state file for the menu bar right away.
             self.assertNotIn("New background item", report.read_text(encoding="utf-8"))
+            self.assertIn('<h3>items</h3><span class="pill">Healthy</span>', report.read_text(encoding="utf-8"))
             self.assertEqual(json.loads((state / "status.json").read_text(encoding="utf-8"))["routine"], 0)
             self.assertEqual(main(["--config", str(config), "ack", "99"]), 2)
             # A source kind from an earlier version stops every command with a hint, and "enable" removes it.
@@ -572,6 +611,12 @@ class SourceTests(unittest.TestCase):
             self.assertEqual([item["severity"] for item in later[:2]], ["high", "medium"])
             self.assertIn("waiting for 8 days", later[0]["detail"])
             self.assertEqual(found[0]["key"], later[0]["key"])
+            # macOS notes when it first offered an update. An offer from five days ago is urgent at once.
+            write(RecommendedUpdates=[{"Display Name": "macOS 27.4", "Display Version": "27.4", "MobileSoftwareUpdate": 1}],
+                  FirstOfferDateDictionary={"MSU_UPDATE_26D10_patch_27.4_minor": now - datetime.timedelta(days=5),
+                                            "MSU_UPDATE_26C60_patch_27.3_minor": now - datetime.timedelta(days=40)})
+            offered = system.collect(source)
+            self.assertEqual((offered[0]["severity"], offered[0]["detail"]), ("high", "macOS 27.4 is available and has been waiting for 5 days."))
             # Installed: nothing is waiting. Switched-off automatic updates and an old check are reported.
             write(RecommendedUpdates=[], CriticalUpdateInstall=0, ConfigDataInstall=0, AutomaticCheckEnabled=False,
                   LastSuccessfulDate=now - datetime.timedelta(days=20))

@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.4.0 - 2026-12-16
+
+### Changed
+
+- The overview groups the checks by importance: this Mac itself, the installed software, your projects and domains. `"priority": 1`, `2` or `3` on a source moves it.
+- A tile now shows its own state: "2 open" or "1 urgent" instead of "Healthy" when the check has findings.
+- Tiles are shorter: name, state, what is checked and when it last ran. Pointing at a tile, or tabbing to it, opens a card with how the check works and when it runs again.
+- The overview and the menu show a repository under its folder name and a domain under its own name, for example `shop` and `company.example MX`, instead of the name of the source in the configuration. `macwarden status` and `ack` keep using the configured names.
+- A waiting macOS update turns urgent after three days instead of seven, counted from the day macOS first offered it.
+
 ## 0.3.0 - 2026-12-16
 
 ### Added

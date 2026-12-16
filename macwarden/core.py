@@ -95,6 +95,8 @@ def parse_config(path):
         if not isinstance(name, str) or not NAME.fullmatch(name) or name in names:
             raise ValueError("Sources need unique names made of letters, digits, _ or -.")
         names.add(name)
+        if "priority" in source:
+            integer(source["priority"], "priority", 1, 3)
         interval = integer(source.get("interval_minutes", 30), "interval_minutes", 1, 10080)
         source["interval_minutes"] = interval
         source["failure_after_minutes"] = integer(
