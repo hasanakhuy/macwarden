@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.6.3 - 2026-12-16
+
+### Changed
+
+- Inside a folded row a repository is one line: sorted by name with anything that needs attention first, never broken in the middle of a word, and with a state label only when it is not healthy.
+
 ## 0.6.2 - 2026-12-16
 
 ### Changed

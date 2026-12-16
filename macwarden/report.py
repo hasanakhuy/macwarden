@@ -104,6 +104,10 @@ summary::-webkit-details-marker { display: none; }
 .state-waiting { --tone: var(--quiet); --wash: var(--quiet-wash); }
 .state-error { --tone: var(--alarm); --wash: var(--alarm-wash); }
 .state-open { --tone: var(--warn); --wash: var(--warn-wash); }
+.sources.slim { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .45rem; }
+.source.slim { padding: .5rem .85rem; border-radius: .7rem; gap: .3rem; }
+.source.slim h3 { font-size: .9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.source.slim .dot { width: .5rem; height: .5rem; }
 .fold { margin-top: .9rem; }
 .fold > summary { display: flex; align-items: center; gap: .55rem; padding: .75rem 1.1rem; background: var(--tile); border: 1px solid var(--line); border-radius: .9rem; }
 .fold > summary .dot { flex: none; width: .62rem; height: .62rem; border-radius: 50%; background: var(--tone); }
@@ -442,7 +446,11 @@ def folded(members, known, by_source, tile, compact=None, roots=None):
     loose = "".join(tile(item) for item in members if item["name"] not in inside)
     if loose:
         parts.append(f'<div class="sources">{loose}</div>')
+    rank = {"error": 0, "open": 1, "waiting": 2, "ok": 3}
     for name, items in sorted(folds.items()):
+        # What needs attention first, then by name, so a repository is found where the alphabet puts it.
+        items = sorted(items, key=lambda item: (
+            rank[tile_state(item, by_source.get(item["name"], []))[1]], titles[item["name"]].lower()))
         states = [tile_state(item, by_source.get(item["name"], [])) for item in items]
         findings = [event for item in items for event in by_source.get(item["name"], [])]
         failed = sum(text == "Failed" for text, _ in states)
@@ -461,7 +469,7 @@ def folded(members, known, by_source, tile, compact=None, roots=None):
             f'<details class="fold state-{state}"{" open" if state in ("error", "open") else ""}><summary><span class="dot"></span>'
             f'<strong>{esc(name)}</strong><span class="size">{len(items)} repositories, searched for credentials</span>'
             f'<span class="pill">{status}</span></summary>'
-            f'<div class="sources">{"".join((compact or tile)(item, titles[item["name"]]) for item in items)}</div></details>'
+            f'<div class="sources slim">{"".join((compact or tile)(item, titles[item["name"]]) for item in items)}</div></details>'
         )
     return "".join(parts)
 
@@ -484,9 +492,17 @@ def source_tile(source, collector, now, findings, note="", compact=False, title=
         rows = "".join(f"<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>" for label, value in facts)
         last = f'<p class="last"><strong>Last time:</strong> {esc(note)}</p>' if note else ""
         detail = f'<div class="detail" role="note"><p>{esc(explanation)}</p>{last}<dl class="facts">{rows}</dl></div>'
+    name = esc(title or (label(collector) if collector else source["name"]))
+    if compact:
+        # Inside a folded row: one line per repository. The dot carries "healthy", a pill appears only for anything else.
+        pill = "" if state == "ok" else f'<span class="pill">{status}</span>'
+        return (
+            f'<article class="tile source slim state-{state}" tabindex="0"><header><span class="dot"></span>'
+            f'<h3 title="{name}">{name}</h3>{pill}</header>{problem}{detail}</article>'
+        )
     return (
         f'<article class="tile source state-{state}" tabindex="0"><header><span class="dot"></span>'
-        f'<h3>{esc(title or (label(collector) if collector else source["name"]))}</h3><span class="pill">{status}</span></header>'
+        f'<h3>{name}</h3><span class="pill">{status}</span></header>'
         f'{about}{problem}{checked}{detail}</article>'
     )
 

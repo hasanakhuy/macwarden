@@ -868,7 +868,9 @@ class SourceTests(unittest.TestCase):
         rows = sources + [{"name": "git-copy", "error": None, "last_success": BASE_TIME, "last_attempt": BASE_TIME}]
         watched = source_rows(rows, deep, BASE_TIME, [], None, [str(work.resolve())])
         self.assertIn('<strong>group</strong><span class="size">2 repositories', watched)
-        self.assertIn("<h3>old/d</h3>", watched)
+        self.assertIn('<h3 title="old/d">old/d</h3>', watched)
+        # Inside a row a healthy repository is one line with a dot. Only another state gets a pill.
+        self.assertEqual(watched.count('class="pill">Healthy'), watched.count('class="tile source state-ok"') + watched.count('class="fold state-ok"'))
         self.assertNotIn('class="fold', source_rows(sources[:6], collectors[:6], BASE_TIME, []))
 
     def test_homebrew_skipped_formulae_are_tolerated_only_on_request(self):
