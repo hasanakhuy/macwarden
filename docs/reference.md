@@ -47,7 +47,7 @@ The menu bar item is a small launcher in SwiftBar's plugin folder. It only reads
 
 | Command | Purpose |
 |---|---|
-| `enable`, `disable` | Switch on and off. `enable` takes `--repo`, `--repos-under`, `--lockfile` and `--domain`, each repeatable. A folder given to `--repos-under` is remembered under `watch_folders`: the background service looks there once an hour and adds new repositories to the search for credentials, except those removed with `forget`. `enable` also takes `--defaults` to add standard checks an older configuration lacks. |
+| `enable`, `disable` | Switch on and off. `enable` takes `--repo`, `--repos-under`, `--lockfile` and `--domain`, each repeatable. A folder given to `--repos-under` is remembered under `watch_folders`: the background service looks there once an hour and adds new repositories to the search for credentials, except those removed with `forget`. `enable` also takes `--defaults` to add standard checks an older configuration lacks. `--dependencies` adds the dependency lists of every checked repository to the package check. |
 | `check`, `check --full` | Check now. |
 | `open`, `status`, `ack` | Look at findings and acknowledge them. |
 | `forget NAME…` | Stop checking a source, by its name or the folder name the overview shows, or every repository directly inside a folder you name. A repository removed this way is not added again by `--repos-under`. |

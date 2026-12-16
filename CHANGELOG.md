@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.9.0 - 2026-12-16
+
+### Added
+
+- `macwarden enable --dependencies` puts the dependency lists of every checked repository into the package check, not only those of repositories added in the same call.
+
+### Changed
+
+- Dependency lists up to two folders below the top of a repository are found, for example `frontend/package-lock.json`. Hidden folders and folders with other people's code, such as `node_modules` and `vendor`, are not searched.
+- A finding from a dependency list names its repository, also when the list sits in a subfolder.
+
 ## 0.8.2 - 2026-12-16
 
 ### Fixed

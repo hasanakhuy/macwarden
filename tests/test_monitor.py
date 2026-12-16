@@ -828,19 +828,26 @@ class SourceTests(unittest.TestCase):
             {"kind": "gitleaks", "name": f"git-{path.name}", "interval_minutes": 1440, "path": str(path)} for path in find_repositories(work)
         ] + [{"kind": "dns", "name": f"dns-{n}", "interval_minutes": 60, "hostname": f"{n}.example", "record_type": "MX"} for n in "xyz"]
         self.assertEqual(python_roots(collectors, home=self.directory / "nobody")[-1], str(work.resolve() / "a" / ".venv"))
-        # The dependency lists at the top of those repositories join one package check instead of one tile each.
+        # The dependency lists of those repositories join one package check instead of one tile each. A frontend
+        # a folder or two below the top counts, other people's code and anything deeper does not.
         from macwarden.report import label
         from macwarden.setup import add_sources, repository_lockfiles, write_private_json
-        for name in ("a/uv.lock", "b/requirements.txt", "c/package-lock.json", "a/vendor/f/uv.lock"):
+        for name in ("a/uv.lock", "b/requirements.txt", "c/package-lock.json", "a/vendor/f/uv.lock",
+                     "c/app/client/package-lock.json", "c/node_modules/x/package-lock.json", "c/one/two/three/uv.lock"):
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text("", encoding="utf-8")
         config = self.directory / "monitor.json"
         write_private_json(config, {"version": 1, "collectors": list(collectors)})
         lists = repository_lockfiles(collectors)
-        self.assertEqual([Path(item).parent.name + "/" + Path(item).name for item in lists], ["a/uv.lock", "b/requirements.txt", "c/package-lock.json"])
+        self.assertEqual([str(Path(item).relative_to(work.resolve())) for item in lists],
+                         ["a/uv.lock", "b/requirements.txt", "c/package-lock.json", "c/app/client/package-lock.json"])
+        from macwarden.developer import _project
+        self.assertEqual(_project(Path(lists[3]).parent), "c")
+        nested = lists.pop()
         self.assertEqual(add_sources(config, lockfiles=lists[:1])[0], ["packages"])
         self.assertEqual(add_sources(config, lockfiles=lists)[0], [])
         saved = json.loads(config.read_text(encoding="utf-8"))["collectors"]
-        self.assertEqual(repository_lockfiles(saved), [])
+        self.assertEqual(repository_lockfiles(saved), [nested])
         from macwarden.report import subject
         self.assertEqual([(label(item), subject(item)) for item in saved if item["kind"] == "osv"],
                          [("dependencies", "Looks for known vulnerabilities in the packages of 3 projects")])

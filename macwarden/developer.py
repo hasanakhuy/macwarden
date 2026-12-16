@@ -248,6 +248,14 @@ def _python_packages(config: dict) -> list[dict]:
     return others
 
 
+def _project(folder: Path) -> str:
+    """The name to show for a dependency list: its repository, also when the list sits in a subfolder."""
+    for place in (folder, *list(folder.parents)[:3]):
+        if (Path("/") / place / ".git").exists():
+            return place.name
+    return folder.name
+
+
 def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[dict]:
     tool = "osv-scanner"
     offline = config.get("offline", True)
@@ -324,7 +332,7 @@ def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[di
                         events.append(event)
 
         # Which project a finding belongs to, so you know where to update.
-        folder = Path(source["path"]).parent.name if isinstance(source, dict) and isinstance(source.get("path"), str) else ""
+        folder = _project(Path(source["path"]).parent) if isinstance(source, dict) and isinstance(source.get("path"), str) else ""
         for event in events[start:]:
             projects.setdefault(event["key"], set()).add(folder)
     for event in events if named else ():

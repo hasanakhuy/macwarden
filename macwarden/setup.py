@@ -97,13 +97,33 @@ def refresh_python_roots(config_path, home=None):
 LOCKFILES = ("uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")
 
 
-def repository_lockfiles(sources):
-    """The dependency lists at the top of the repositories that are checked and not yet part of a package check."""
+NOT_YOURS = {"node_modules", "vendor", "venv", "site-packages", "dist", "build", "target", "__pycache__"}
+
+
+def repository_lockfiles(sources, depth=2, limit=8):
+    """The dependency lists of the repositories that are checked and not yet part of a package check.
+
+    A frontend or a service often sits a folder or two below the top, so those are included. Hidden folders
+    and folders that hold other people's code are not searched.
+    """
     watched = {item for source in sources if source.get("kind") == "osv" for item in source.get("lockfiles", [])}
     found = []
+
+    def walk(place, left, mine):
+        try:
+            entries = sorted(os.scandir(place), key=lambda entry: entry.name)
+        except OSError:
+            return
+        mine.extend(str(place / name) for name in LOCKFILES if any(entry.name == name and entry.is_file() for entry in entries))
+        for entry in entries if left else ():
+            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".") and entry.name not in NOT_YOURS:
+                walk(place / entry.name, left - 1, mine)
+
     for source in sources:
         if source.get("kind") == "gitleaks" and isinstance(source.get("path"), str):
-            found.extend(str(Path(source["path"]) / name) for name in LOCKFILES if (Path(source["path"]) / name).is_file())
+            mine = []
+            walk(Path(source["path"]), depth, mine)
+            found.extend(mine[:limit])
     return [item for item in found if item not in watched]
 
 

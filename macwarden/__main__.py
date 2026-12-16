@@ -297,10 +297,11 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
         step("New checks: " + ", ".join(added) if len(added) <= 12 else f"{len(added)} new checks.")
     if python:
         # A repository is more than its history: its dependency lists go into the package check as well.
-        # Only for repositories added just now. What you took out of the package check by hand stays out.
+        # Only for repositories added just now. What you took out of the package check by hand stays out,
+        # unless you ask for every repository with --dependencies.
         lists = repository_lockfiles([
             source for source in json.loads(config_path.read_text(encoding="utf-8"))["collectors"]
-            if source["kind"] != "gitleaks" or source["name"] in added
+            if source["kind"] != "gitleaks" or source["name"] in added or args.dependencies
         ])
         more, _notes = add_sources(config_path, lockfiles=lists) if lists else ([], [])
         if lists:
@@ -404,6 +405,8 @@ def build_parser():
     switch_on.add_argument("--lockfile", action="append", default=[], help="Check a lockfile for known vulnerabilities, repeatable")
     switch_on.add_argument("--domain", action="append", default=[], help="Watch the MX and NS records of one of your domains, repeatable")
     switch_on.add_argument("--state-dir", type=Path, help="Alternative private data directory")
+    switch_on.add_argument("--dependencies", action="store_true",
+                           help="Check the dependency lists of every repository that is checked, not only of new ones")
     switch_on.add_argument("--defaults", action="store_true", help="Add the standard local checks an existing configuration lacks")
     switch_on.add_argument("--no-homebrew", action="store_true", help="Do not check Homebrew packages")
     switch_on.add_argument("--no-menubar", action="store_true", help="Do not set up a menu bar item")
