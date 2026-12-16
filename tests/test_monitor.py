@@ -227,6 +227,9 @@ class MonitorTests(unittest.TestCase):
             {"File": "ls.json", "RuleID": "generic-api-key", "StartLine": 20, "Fingerprint": "g2", "Match": '"customizedCheckpointKey": "REDACTED"'},
             {"File": "own.json", "RuleID": "generic-api-key", "StartLine": 3, "Fingerprint": "g3", "Match": "recordId = 'REDACTED'"},
             {"File": "app.env", "RuleID": "generic-api-key", "StartLine": 2, "Fingerprint": "g4", "Match": 'api_key="REDACTED"'},
+            {"File": "vars.tf", "RuleID": "generic-api-key", "StartLine": 5, "Fingerprint": "g5", "Match": 'sp_client_id = "REDACTED" # dev'},
+            {"File": "pat.py", "RuleID": "generic-api-key", "StartLine": 6, "Fingerprint": "g6", "Match": '# tokenId = "REDACTED"'},
+            {"File": "web.js", "RuleID": "generic-api-key", "StartLine": 7, "Fingerprint": "g7", "Match": "({ instrumentationKey: 'REDACTED' })"},
         ]
         # Gitleaks logs an error when it cannot build web links for an Azure DevOps remote. The scan is complete all the same.
         noise = b'10:15AM ERR skipping finding links: unable to parse remote URL error="unable to parse remote URL"\n'

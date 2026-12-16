@@ -421,8 +421,11 @@ def _git_known(path: Path, tips: list[str]) -> bool:
 MEMORY_FORMAT = 2
 # Rules that match a shape, not a known kind of key. Their findings are possible secrets, not urgent ones.
 GUESSING_RULES = {"generic-api-key"}
-# Fields that look like keys and are not: values Azure Data Factory writes into a repository by design.
-HARMLESS_FIELDS = {"encryptedcredential", "customizedcheckpointkey"}
+# Fields that look like keys and are not: values Azure Data Factory writes into a repository by design,
+# and the Application Insights key, which every visitor of a web page receives anyway.
+HARMLESS_FIELDS = {"encryptedcredential", "customizedcheckpointkey", "instrumentationkey"}
+# A field named like an identifier (client_id, tokenId) holds an identifier. Only the guessing rule is told so.
+IDENTIFIER = re.compile(r"(?:[_-][Ii][Dd]|[a-z]Id|[A-Z]_?ID)\Z")
 FIELD = re.compile(r"""([A-Za-z_][A-Za-z0-9_.-]{1,60})["']?\s*[:=]\s*["']?REDACTED""")
 
 
@@ -579,6 +582,8 @@ def _gitleaks_findings(config: dict) -> list[dict]:
         # The report arrives with the value blacked out. What is left names the field the value stands in.
         named = FIELD.search(finding.get("Match")) if isinstance(finding.get("Match"), str) else None
         if named and named.group(1).lower() in harmless:
+            continue
+        if named and finding.get("RuleID") in GUESSING_RULES and IDENTIFIER.search(named.group(1)):
             continue
         basename = _local_text(Path(filename).name) if isinstance(filename, str) else ""
         rule = _local_text(finding.get("RuleID"), 80) or "Gitleaks"
