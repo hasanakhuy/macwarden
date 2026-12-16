@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.9.2 - 2026-12-16
+
+### Changed
+
+- "Package check incomplete" names the dependency lists that were not read.
+
+### Fixed
+
+- A `requirements.txt` that names no package, for example one that only points to other files, no longer makes the package check incomplete.
+
 ## 0.9.1 - 2026-12-16
 
 ### Changed

@@ -835,6 +835,18 @@ class SourceTests(unittest.TestCase):
         listing.write_text("requests==2.0.0\n", encoding="utf-8")
         lockfile = {"kind": "osv", "name": "packages", "offline": False, "executable": str(scanner), "lockfiles": [str(listing)]}
         self.assertEqual({item["asset"] for item in developer.collect(lockfile)}, {"In shop"})
+        # A list the scanner did not report on is named. One that names no package is not a failure.
+        pointer = self.directory / "shop" / "api" / "requirements.txt"
+        pointer.parent.mkdir()
+        pointer.write_text("# shared\n-r ../requirements.txt\n", encoding="utf-8")
+        unread = self.directory / "shop" / "app" / "package-lock.json"
+        unread.parent.mkdir()
+        unread.write_text("{}", encoding="utf-8")
+        both = developer.collect({**lockfile, "lockfiles": [str(listing), str(pointer)]})
+        self.assertNotIn("Package check incomplete", [item["title"] for item in both])
+        three = developer.collect({**lockfile, "lockfiles": [str(listing), str(pointer), str(unread)]})
+        self.assertEqual([item["detail"] for item in three if item["title"] == "Package check incomplete"],
+                         ["Not read: shop/app/package-lock.json."])
 
     def test_repositories_below_a_folder_are_found_and_many_of_them_fold_by_parent(self):
         from macwarden.report import source_rows

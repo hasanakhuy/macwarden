@@ -345,13 +345,19 @@ def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[di
         config["_checked"] = f"Dependency lists read: {len(lockfiles)}. Packages with a known vulnerability: {listed}."
     if not covered or (result.returncode == 1 and not has_findings):
         raise RuntimeError("osv-scanner: no confirmed scan. Check the lockfiles and the offline database.")
-    if lockfiles - covered or SCAN_ERROR.search(result.stderr.decode("utf-8", errors="replace")):
+    unread = sorted(path for path in lockfiles - covered if not _nothing_listed(path))
+    if unread or SCAN_ERROR.search(result.stderr.decode("utf-8", errors="replace")):
+        shown = ", ".join("/".join(path.parts[-3:]) for path in unread[:4])
         events.append({
             "key": "lockfile-coverage",
             "severity": "medium",
             "incomplete": True,
             "title": "Package check incomplete",
             "action": "Check the lockfile format and the OSV database for every ecosystem in use.",
+            "detail": (
+                f"Not read: {shown}" + (f" and {len(unread) - 4} more" if len(unread) > 4 else "") + "."
+                if unread else "The scanner reported an error while reading the dependency lists."
+            ),
         })
     if offline and _offline_database_problem(cache, ecosystems, verify_age=not refresh_db):
         events.append({
@@ -362,6 +368,18 @@ def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[di
             "action": "Update the public OSV database and repeat the package check.",
         })
     return events
+
+
+def _nothing_listed(path: Path) -> bool:
+    """True for a requirements.txt that names no package, such as one that only points to other files.
+    The scanner has nothing to report for it, which is not a failure."""
+    if path.name != "requirements.txt":
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace")[:200_000].splitlines()
+    except OSError:
+        return False
+    return not any(line.strip() and not line.lstrip().startswith(("#", "-")) for line in lines)
 
 
 def _check_osv_refresh_version(config: dict, cwd: Path, env: dict[str, str]) -> None:
