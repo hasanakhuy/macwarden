@@ -11,6 +11,11 @@
       "kind": "background_items",
       "name": "background-items",
       "interval_minutes": 15
+    },
+    {
+      "kind": "trusted_certificates",
+      "name": "trusted-certificates",
+      "interval_minutes": 60
     }
   ]
 }

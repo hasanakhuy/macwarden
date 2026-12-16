@@ -18,7 +18,9 @@ Macwarden only reads. It changes nothing on your system, needs no administrator 
 | Installed software | Apps and command line tools on this Mac, write permissions on tool paths, signatures of apps you name | nothing extra |
 | Open ports | Programs that accept connections from other devices; you approve each one once | nothing extra |
 | Background items | Programs newly set up to start by themselves, or changed since the first run | nothing extra |
+| Trusted certificates | Certificates this Mac was newly told to trust, which is how encrypted traffic gets read | nothing extra |
 | Homebrew packages | Known vulnerabilities in installed formulae | Homebrew |
+| Python packages | Known vulnerabilities in what pip, pipx and uv installed, in your projects and for your user | OSV-Scanner |
 | Project dependencies | Known vulnerabilities and known malicious versions in lockfiles you name | OSV-Scanner |
 | Source code | Credentials in the Git history of repositories you name | Gitleaks |
 | Domain | Changes to the MX and NS records of domains you name | nothing extra |
@@ -54,12 +56,14 @@ Replace `hasanakhuy/macwarden` with the address of this repository. `enable` doe
 3. If [SwiftBar](https://github.com/swiftbar/SwiftBar) is installed, it sets up the shield in the menu bar.
 4. It waits for the first report and opens the overview.
 
-Without further options Macwarden checks pending system updates, the installed apps and command line tools, open ports, background items and, if present, the Homebrew packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
+Without further options Macwarden checks pending system updates, the installed apps and command line tools, open ports, background items, trusted certificates and, if the tools are present, the Homebrew packages and the installed Python packages. An existing configuration gets checks that were added in a later version with `macwarden enable --defaults`. Add your own repositories and domains right away:
 
 ```sh
 brew install gitleaks osv-scanner
 macwarden enable --repo ~/Projects/my-project --domain company.example
 ```
+
+`--repos-under ~/Projects` adds every Git repository below a folder at once. With many repositories the overview folds them by their parent folder. A repository is searched for credentials, and the dependency lists at its top level go into the package check.
 
 For the shield in the menu bar:
 

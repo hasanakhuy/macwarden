@@ -153,13 +153,99 @@ def _osv_event(package: dict, ids: set[str], records: list[dict], score: object)
 
 
 def _osv(config: dict) -> list[dict]:
-    tool = "osv-scanner"
     configured = config.get("lockfiles")
     if not isinstance(configured, list) or not configured:
         raise ValueError("osv-scanner: list at least one lockfile under lockfiles.")
     lockfiles = {_path(value, "lockfiles") for value in configured}
     if not all(path.is_file() for path in lockfiles):
         raise ValueError("osv-scanner: at least one explicitly selected lockfile is missing.")
+    return _osv_scan(config, lockfiles)
+
+
+DISTRIBUTION = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?\Z")
+RELEASE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,63}\Z")
+MAX_DISTRIBUTIONS = 20000
+SKIP_FOLDERS = {"node_modules", "__pycache__", ".git", "include", "bin", "share"}
+
+
+def _site_packages(root: Path, depth: int = 5):
+    """Finds the folders Python installs packages into, below one environment or a folder of environments."""
+    if root.name == "site-packages":
+        yield root
+        return
+    if depth == 0:
+        return
+    try:
+        entries = sorted(entry.name for entry in os.scandir(root) if entry.is_dir(follow_symlinks=False))
+    except OSError:
+        return
+    for name in entries:
+        if name not in SKIP_FOLDERS:
+            yield from _site_packages(root / name, depth - 1)
+
+
+def installed_packages(roots) -> dict[tuple[str, str], set[str]]:
+    """Maps (name, version) of every installed Python package to the environments it sits in. Nothing is imported or run."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for root in roots:
+        for folder in _site_packages(Path(root).expanduser()):
+            # lib/python3.x/site-packages: two levels up is the environment itself.
+            home = folder.parents[2] if len(folder.parents) > 2 else folder
+            place = "/".join(home.parts[-2:])
+            try:
+                names = [entry.name for entry in os.scandir(folder) if entry.name.endswith(".dist-info")]
+            except OSError:
+                continue
+            for entry in names:
+                name, _, version = entry[: -len(".dist-info")].rpartition("-")
+                # Only plain names and versions get into the list the scanner reads, so a folder name cannot smuggle in an option.
+                if not DISTRIBUTION.match(name) or not RELEASE.match(version):
+                    continue
+                found.setdefault((re.sub(r"[-_.]+", "-", name).lower(), version), set()).add(place)
+                if len(found) > MAX_DISTRIBUTIONS:
+                    raise RuntimeError("Python packages: more packages than expected.")
+    return found
+
+
+def _python_packages(config: dict) -> list[dict]:
+    roots = config.get("roots")
+    if not isinstance(roots, list) or not 1 <= len(roots) <= 256 or not all(isinstance(item, str) and item for item in roots):
+        raise ValueError("Python packages: roots must be a list of folders.")
+    packages = installed_packages(_path(item, "roots") for item in roots)
+    if not packages:
+        return []
+    with tempfile.TemporaryDirectory(prefix="macwarden-python-") as temporary:
+        listing = _path(temporary, "roots") / "requirements.txt"
+        listing.write_text("".join(f"{name}=={version}\n" for name, version in sorted(packages)), encoding="utf-8")
+        events = _osv_scan(config, {listing})
+    # An environment easily holds hundreds of advisories. One finding per installed version keeps the list readable.
+    merged, others = {}, []
+    for event in events:
+        parts = (event.get("detail") or "").split(" · ")
+        if len(parts) == 3 and event["severity"] != "high":
+            merged.setdefault((parts[0], parts[1]), []).append((parts[2], event))
+        else:
+            others.append(event)  # a known malicious version, or a note that the scan was incomplete
+    ranks = {"low": 0, "medium": 1}
+    for (name, version), found in sorted(merged.items()):
+        found.sort(key=lambda item: (-ranks[item[1]["severity"]], item[0]))
+        ids = [advisory for advisory, _event in found]
+        places = sorted(packages.get((re.sub(r"[-_.]+", "-", name).lower(), version), ()))
+        where = ", ".join(places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
+        others.append({
+            # The advisories are part of the key: a new one makes this a new finding, even after you acknowledged the old one.
+            "key": _stable_key("python", name, version, sorted(ids)),
+            "severity": found[0][1]["severity"],
+            "title": "Installed Python package has known vulnerabilities",
+            "action": "Update the package where it is installed, or delete the environment if you no longer use it.",
+            "detail": f"{name} {version}: {len(ids)} known, for example {ids[0]}." + (f" Installed in {where}." if where else ""),
+            "url": found[0][1].get("url"),
+        })
+    return others
+
+
+def _osv_scan(config: dict, lockfiles: set[Path]) -> list[dict]:
+    tool = "osv-scanner"
     offline = config.get("offline", True)
     if type(offline) is not bool:
         raise ValueError("osv-scanner: offline must be true or false.")
@@ -320,6 +406,15 @@ def _git_known(path: Path, tips: list[str]) -> bool:
     return answer is not None and b"missing" not in answer and len(answer.splitlines()) == len(tips)
 
 
+# Raised when the way findings are judged changes, so every repository is searched in full once more.
+MEMORY_FORMAT = 2
+# Rules that match a shape, not a known kind of key. Their findings are possible secrets, not urgent ones.
+GUESSING_RULES = {"generic-api-key"}
+# Fields that look like keys and are not: values Azure Data Factory writes into a repository by design.
+HARMLESS_FIELDS = {"encryptedcredential", "customizedcheckpointkey"}
+FIELD = re.compile(r"""([A-Za-z_][A-Za-z0-9_.-]{1,60})["']?\s*[:=]\s*["']?REDACTED""")
+
+
 def _scan_memory(config: dict) -> Path | None:
     state = config.get("_state_dir")
     if not isinstance(state, str) or config.get("incremental", True) is not True:
@@ -334,7 +429,7 @@ def _load_memory(memory: Path | None, path: Path) -> dict | None:
     try:
         saved = json.loads(memory.read_text(encoding="utf-8"))
         tips, findings, full_at = saved["tips"], saved["findings"], saved["full_at"]
-        if (saved.get("path") != str(path) or type(full_at) is not int or not isinstance(findings, list)
+        if (saved.get("format") != MEMORY_FORMAT or saved.get("path") != str(path) or type(full_at) is not int or not isinstance(findings, list)
                 or not isinstance(tips, list) or not tips or len(tips) > 5000
                 or not all(isinstance(tip, str) and OBJECT_ID.fullmatch(tip) for tip in tips)
                 or not all(isinstance(item, dict) and isinstance(item.get("key"), str) for item in findings)):
@@ -353,13 +448,52 @@ def _save_memory(memory: Path | None, path: Path, tips: set[str], findings: list
             dir=memory.parent, prefix=".scan-", mode="w", encoding="utf-8", delete=False,
         ) as file:
             temporary = Path(file.name)
-            json.dump({"path": str(path), "tips": sorted(tips), "findings": findings, "full_at": full_at}, file)
+            json.dump({
+                "format": MEMORY_FORMAT, "path": str(path), "tips": sorted(tips), "findings": findings, "full_at": full_at,
+            }, file)
         temporary.replace(memory)
     except OSError:
         pass
 
 
 def _gitleaks(config: dict) -> list[dict]:
+    """One finding per repository, however many places the scanner reports. A single place keeps its own wording."""
+    urgent, possible, others = [], [], []
+    for event in _gitleaks_findings(config):
+        if event.get("incomplete"):
+            others.append(event)
+        elif (event.get("detail") or "").split(" · ")[0] in GUESSING_RULES:
+            possible.append({
+                **event, "severity": "medium", "title": "Possible secret found",
+                "action": "This pattern is a guess. Look at the place; if it is a real key, revoke or rotate it at its issuer.",
+            })
+        else:
+            urgent.append(event)
+    return others + _one_per_repository(urgent, "Potentially exposed secrets found") \
+        + _one_per_repository(possible, "Possible secrets found")
+
+
+def _one_per_repository(secrets: list[dict], title: str) -> list[dict]:
+    if len(secrets) < 2:
+        return secrets
+    files: dict[str, int] = {}
+    for event in secrets:
+        name = (event.get("detail") or "").split(" · ")[-1].rsplit(":", 1)[0] or "unnamed file"
+        files[name] = files.get(name, 0) + 1
+    busiest = sorted(files.items(), key=lambda item: (-item[1], item[0]))[:3]
+    return [{
+        # The places are part of the key: a new one makes this a new finding, even after you acknowledged the old one.
+        "key": _stable_key("secrets", sorted(event["key"] for event in secrets)),
+        "severity": secrets[0]["severity"],
+        "title": title,
+        "detail": f"{len(secrets)} places in {len(files)} files, most of them in "
+                  + ", ".join(f"{name} ({count})" for name, count in busiest) + ".",
+        "action": "Review them locally and revoke or rotate a real secret at its issuer. "
+                  "If this is a project you only cloned, acknowledge it.",
+    }]
+
+
+def _gitleaks_findings(config: dict) -> list[dict]:
     tool = "gitleaks"
     path = _path(config.get("path"), "path")
     if not path.is_dir():
@@ -378,7 +512,16 @@ def _gitleaks(config: dict) -> list[dict]:
     saved = _load_memory(memory, path) if tips else None
     now = int(time.time())
     fresh = bool(saved) and 0 <= now - saved["full_at"] < full_days * 86400 and _git_known(path, saved["tips"])
-    carried = saved["findings"] if fresh else []
+    # Files you named yourself in the configuration, for data that only looks like keys. The repository cannot set this.
+    ignored = config.get("ignore_files", [])
+    if not isinstance(ignored, list) or len(ignored) > 32 or not all(isinstance(item, str) and item for item in ignored):
+        raise ValueError("gitleaks: ignore_files must be a list of up to 32 file paths inside the repository.")
+    # Remembered findings carry only the file name, so that is what a later "ignore_files" is matched against.
+    names = {Path(item).name for item in ignored}
+    carried = [
+        item for item in (saved["findings"] if fresh else [])
+        if (item.get("detail") or "").split(" · ")[-1].rsplit(":", 1)[0] not in names
+    ]
     if fresh and set(saved["tips"]) == tips:
         return [dict(item) for item in carried]
     exclusions = " --not " + " ".join(saved["tips"]) if fresh else ""
@@ -401,7 +544,11 @@ def _gitleaks(config: dict) -> list[dict]:
             "GIT_TERMINAL_PROMPT": "0",
         })
 
-    stderr = result.stderr.decode("utf-8", errors="replace")
+    # Gitleaks cannot build web links for some remotes, such as Azure DevOps over SSH, and logs that as an error.
+    # The scan itself is complete, so that line must not count as a failed scan.
+    stderr = "\n".join(
+        line for line in result.stderr.decode("utf-8", errors="replace").splitlines() if "skipping finding links" not in line
+    )
     if result.returncode not in {0, 1, FINDINGS_EXIT}:
         raise RuntimeError(f"gitleaks: scan failed (status {result.returncode}).")
     parsed = _read_json(result, tool)
@@ -409,9 +556,19 @@ def _gitleaks(config: dict) -> list[dict]:
     if (result.returncode == FINDINGS_EXIT and not findings) or (result.returncode == 1 and not findings):
         raise RuntimeError("gitleaks: no verifiable scan report. Check the Git repository or the Gitleaks version.")
 
+    fields = config.get("ignore_fields", [])
+    if not isinstance(fields, list) or len(fields) > 32 or not all(isinstance(item, str) and item for item in fields):
+        raise ValueError("gitleaks: ignore_fields must be a list of up to 32 field names.")
+    harmless = HARMLESS_FIELDS | {item.lower() for item in fields}
     events = []
     for finding in findings:
         filename = finding.get("File")
+        if filename in ignored:
+            continue
+        # The report arrives with the value blacked out. What is left names the field the value stands in.
+        named = FIELD.search(finding.get("Match")) if isinstance(finding.get("Match"), str) else None
+        if named and named.group(1).lower() in harmless:
+            continue
         basename = _local_text(Path(filename).name) if isinstance(filename, str) else ""
         rule = _local_text(finding.get("RuleID"), 80) or "Gitleaks"
         line = finding.get("StartLine")
@@ -502,7 +659,7 @@ def _homebrew(config: dict) -> list[dict]:
 
 def collect(config: dict) -> list[dict]:
     """Return advisory, exposure and coverage events without saving raw tool reports."""
-    adapters = {"osv": _osv, "gitleaks": _gitleaks, "homebrew": _homebrew}
+    adapters = {"osv": _osv, "python_packages": _python_packages, "gitleaks": _gitleaks, "homebrew": _homebrew}
     adapter = adapters.get(config.get("kind"))
     if adapter is None:
         raise ValueError("Unknown developer source.")

@@ -46,8 +46,8 @@ class MonitorTests(unittest.TestCase):
             core.record_snapshot(db, "feed", [event("tenant", correlation="shared")], BASE_TIME)
             events, body = overview(db)
             self.assertEqual(len(events), 2)
-            self.assertEqual(body.count('<article class="urgent">'), 1)
-            self.assertIn("Reported by feed, scanner", body)
+            self.assertEqual(body.count('<details class="urgent" open>'), 1)
+            self.assertIn('<span class="count">feed, scanner · 2 findings</span>', body)
             with db:
                 db.execute("UPDATE events SET ack=1")
             self.assertEqual(overview(db)[0], [])
@@ -208,6 +208,33 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("--not", calls[0])
         self.assertTrue(calls[1].endswith(" --not " + first))
         self.assertNotIn("--not", calls[2])
+        # Many places in one repository are one finding, so a cloned project with test keys is one acknowledgement.
+        many = [{"File": f"src/{name}", "RuleID": "github-pat", "StartLine": line, "Fingerprint": f"{name}{line}"}
+                for name, line in (("api.py", 1), ("api.py", 2), ("app.js", 9))]
+        report = subprocess.CompletedProcess([], developer.FINDINGS_EXIT, stdout=json.dumps(many).encode(), stderr=b"")
+        other = {**config, "name": "git-other"}
+        with patch.object(developer, "_scan", return_value=report), patch.object(developer, "_git_tips", return_value={first}):
+            merged = developer.collect(other)
+        self.assertEqual([(item["severity"], item["detail"]) for item in merged],
+                         [("high", "3 places in 2 files, most of them in api.py (2), app.js (1).")])
+        # A data file that only looks like keys can be left out, by its path in the repository.
+        quiet = {**config, "name": "git-quiet", "ignore_files": ["src/api.py"]}
+        with patch.object(developer, "_scan", return_value=report), patch.object(developer, "_git_tips", return_value={first}):
+            self.assertEqual([item["detail"] for item in developer.collect(quiet)], ["github-pat · app.js:9"])
+        # A rule that only guesses is not urgent, and fields that are keys in name only are left out altogether.
+        guesses = [
+            {"File": "ls.json", "RuleID": "generic-api-key", "StartLine": 14, "Fingerprint": "g1", "Match": '"encryptedCredential": "REDACTED"'},
+            {"File": "ls.json", "RuleID": "generic-api-key", "StartLine": 20, "Fingerprint": "g2", "Match": '"customizedCheckpointKey": "REDACTED"'},
+            {"File": "own.json", "RuleID": "generic-api-key", "StartLine": 3, "Fingerprint": "g3", "Match": "recordId = 'REDACTED'"},
+            {"File": "app.env", "RuleID": "generic-api-key", "StartLine": 2, "Fingerprint": "g4", "Match": 'api_key="REDACTED"'},
+        ]
+        # Gitleaks logs an error when it cannot build web links for an Azure DevOps remote. The scan is complete all the same.
+        noise = b'10:15AM ERR skipping finding links: unable to parse remote URL error="unable to parse remote URL"\n'
+        report = subprocess.CompletedProcess([], developer.FINDINGS_EXIT, stdout=json.dumps(guesses).encode(), stderr=noise)
+        guessing = {**config, "name": "git-guess", "ignore_fields": ["recordId"]}
+        with patch.object(developer, "_scan", return_value=report), patch.object(developer, "_git_tips", return_value={first}):
+            self.assertEqual([(item["severity"], item["title"], item["detail"]) for item in developer.collect(guessing)],
+                             [("medium", "Possible secret found", "generic-api-key · app.env:2")])
 
     def test_status_file_feeds_the_menu_bar_item(self):
         from macwarden import menubar
@@ -328,13 +355,15 @@ class MonitorTests(unittest.TestCase):
             write_status(state / "status.json", events, sources, BASE_TIME)
         status = json.loads((state / "status.json").read_text(encoding="utf-8"))
         page = (state / "status.html").read_text(encoding="utf-8")
-        # Five findings in three packages: both places say three.
-        self.assertEqual(status["routine"], 3)
-        self.assertEqual(status["headline"], "Nothing urgent. 3 items to work through.")
+        # Five findings of one source at two severities are two rows, and both places say two.
+        self.assertEqual(status["routine"], 2)
+        self.assertEqual(status["headline"], "Nothing urgent. 2 items to work through.")
         self.assertIn(status["headline"], page)
-        self.assertIn('<dt>No rush</dt><dd>3</dd>', page)
+        self.assertIn('<dt>No rush</dt><dd>2</dd>', page)
+        self.assertIn('<span class="count">homebrew · 3 findings</span>', page)
+        self.assertIn("<li>libxml2 <small>1.0</small>", page)
         menu = menubar.render(state, None, BASE_TIME)
-        self.assertEqual(menu.count("3 items"), 1)
+        self.assertEqual(menu.count("2 items"), 1)
         self.assertNotIn("without urgency", menu)
 
     def test_enable_and_disable_set_up_agent_and_menu_bar_without_touching_an_existing_config(self):
@@ -355,7 +384,9 @@ class MonitorTests(unittest.TestCase):
             args = cli.build_parser().parse_args(
                 ["--config", str(config), "enable", "--state-dir", str(state), "--no-homebrew", *extra]
             )
-            with patch.object(cli.sys, "platform", "darwin"), contextlib.redirect_stdout(io.StringIO()) as output:
+            # No scanner is "installed" here, so the result does not depend on the machine that runs the test.
+            with patch.object(cli.sys, "platform", "darwin"), patch.object(cli.shutil, "which", return_value=None), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
                 # The fake service writes the first report as soon as it is loaded.
                 system.on_bootstrap = lambda: (state / "status.json").write_text(
                     json.dumps({"generated": int(time.time()) + 5}), encoding="utf-8")
@@ -367,7 +398,7 @@ class MonitorTests(unittest.TestCase):
         document = json.loads(config.read_text(encoding="utf-8"))
         self.assertEqual(
             [source["kind"] for source in document["collectors"]],
-            ["mac_inventory", "system_updates", "open_ports", "background_items"],
+            ["mac_inventory", "system_updates", "open_ports", "background_items", "trusted_certificates"],
         )
         self.assertIs(document["local_notify"], True)
         plist = home / "Library" / "LaunchAgents" / "local.macwarden.plist"
@@ -581,6 +612,11 @@ class FakeSystem:
 
 
 class SourceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
     def test_system_updates_come_from_what_macos_found_and_turn_urgent_after_a_week(self):
         import datetime
         from macwarden import system
@@ -692,6 +728,104 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(len(system.collect(source)), 4)
             item("local.macwarden", "/somewhere/else")
             self.assertEqual(len(system.collect(source)), 5)
+
+    def test_trusted_certificates_report_only_what_was_added_since_the_first_run(self):
+        from macwarden import system
+        source = {"kind": "trusted_certificates", "name": "trusted-certificates", "_state_dir": str(self.directory)}
+        first = {False: "Number of trusted certs = 1\nCert 0: Company Root CA\n   Number of trust settings : 0\n", True: ""}
+        with patch.object(system, "_trust_settings", side_effect=lambda admin: first[admin]):
+            self.assertEqual(system.collect(source), [])
+        later = dict(first)
+        later[True] = "Number of trusted certs = 1\nCert 0: Unknown Proxy CA\n   Number of trust settings : 1\n"
+        with patch.object(system, "_trust_settings", side_effect=lambda admin: later[admin]):
+            findings = system.collect(source)
+            self.assertEqual(system.collect(source), findings)
+        self.assertEqual([(item["severity"], item["detail"]) for item in findings], [("high", "Unknown Proxy CA, set by an administrator.")])
+        # macOS answers with an error status when nothing is set. That is an empty list, not a failed check.
+        nothing = subprocess.CompletedProcess([], 1, b"", b"SecTrustSettingsCopyCertificates: No Trust Settings were found.\n")
+        with patch.object(system.subprocess, "run", return_value=nothing) as run:
+            self.assertEqual(system._trust_settings(True), "")
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/security", "dump-trust-settings", "-d"])
+        with patch.object(system.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, b"", b"other")):
+            with self.assertRaisesRegex(RuntimeError, "status 2"):
+                system._trust_settings(False)
+
+    def test_installed_python_packages_are_read_from_disk_and_checked_like_a_lockfile(self):
+        packages = self.directory / "shop" / ".venv" / "lib" / "python3.12" / "site-packages"
+        for name in ("Requests-2.0.0.dist-info", "-r-1.0.dist-info", "no_version.dist-info", "ok.pkg-1!2.0+local.dist-info"):
+            (packages / name).mkdir(parents=True)
+        (packages / "requests").mkdir()
+        tools = self.directory / "tools" / "black" / "lib" / "python3.13" / "site-packages" / "requests-2.0.0.dist-info"
+        tools.mkdir(parents=True)
+        found = developer.installed_packages([self.directory / "shop" / ".venv", self.directory / "tools", self.directory / "missing"])
+        # A folder name that would read as an option to the scanner is left out.
+        self.assertEqual(found, {("requests", "2.0.0"): {"shop/.venv", "tools/black"}, ("ok-pkg", "1!2.0+local"): {"shop/.venv"}})
+        scanner = self.directory / "osv-scanner"
+        scanner.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = "-L" ]; then file="$2"; fi; shift; done\n'
+            'while read -r line; do if [ "$line" = "requests==2.0.0" ]; then seen=1; fi; done < "$file"\n'
+            '[ -n "$seen" ] || exit 3\n'
+            'printf \'{"results":[{"source":{"path":"%s"},"packages":[{"package":{"name":"requests","version":"2.0.0",\' "$file"\n'
+            'printf \'"ecosystem":"PyPI"},"vulnerabilities":[{"id":"GHSA-aaaa-bbbb-cccc"},{"id":"GHSA-dddd-eeee-ffff"}],\'\n'
+            'printf \'"groups":[{"ids":["GHSA-aaaa-bbbb-cccc"]},{"ids":["GHSA-dddd-eeee-ffff"],"max_severity":"9.1"}]}]}]}\'\n'
+            'exit 1\n', encoding="utf-8")
+        scanner.chmod(0o755)
+        source = {
+            "kind": "python_packages", "name": "python-packages", "offline": False, "executable": str(scanner),
+            "roots": [str(self.directory / "shop" / ".venv"), str(self.directory / "tools")],
+        }
+        findings = developer.collect(source)
+        # Two advisories for one installed version are one finding, at the higher of the two severities.
+        self.assertEqual([(item["severity"], item["detail"]) for item in findings], [(
+            "medium", "requests 2.0.0: 2 known, for example GHSA-dddd-eeee-ffff. Installed in shop/.venv, tools/black.",
+        )])
+        self.assertEqual(developer.collect({**source, "roots": [str(self.directory / "missing")]}), [])
+
+    def test_repositories_below_a_folder_are_found_and_many_of_them_fold_by_parent(self):
+        from macwarden.report import source_rows
+        from macwarden.setup import find_repositories, python_roots
+        work = self.directory / "work"
+        for name in ("a", "b", "c", "group/d", ".hidden/e", "a/vendor/f", "node_modules/g"):
+            (work / name / ".git").mkdir(parents=True)
+        (work / "a" / ".venv").mkdir()
+        self.assertEqual([path.relative_to(work.resolve()).as_posix() for path in find_repositories(work)], ["a", "b", "c", "group/d"])
+        collectors = [
+            {"kind": "gitleaks", "name": f"git-{path.name}", "interval_minutes": 1440, "path": str(path)} for path in find_repositories(work)
+        ] + [{"kind": "dns", "name": f"dns-{n}", "interval_minutes": 60, "hostname": f"{n}.example", "record_type": "MX"} for n in "xyz"]
+        self.assertEqual(python_roots(collectors, home=self.directory / "nobody")[-1], str(work.resolve() / "a" / ".venv"))
+        # The dependency lists at the top of those repositories join one package check instead of one tile each.
+        from macwarden.report import label
+        from macwarden.setup import add_sources, repository_lockfiles, write_private_json
+        for name in ("a/uv.lock", "b/requirements.txt", "c/package-lock.json", "a/vendor/f/uv.lock"):
+            (work / name).write_text("", encoding="utf-8")
+        config = self.directory / "monitor.json"
+        write_private_json(config, {"version": 1, "collectors": list(collectors)})
+        lists = repository_lockfiles(collectors)
+        self.assertEqual([Path(item).parent.name + "/" + Path(item).name for item in lists], ["a/uv.lock", "b/requirements.txt", "c/package-lock.json"])
+        self.assertEqual(add_sources(config, lockfiles=lists[:1])[0], ["packages"])
+        self.assertEqual(add_sources(config, lockfiles=lists)[0], [])
+        saved = json.loads(config.read_text(encoding="utf-8"))["collectors"]
+        self.assertEqual(repository_lockfiles(saved), [])
+        self.assertEqual([label(item) for item in saved if item["kind"] == "osv"], ["3 projects"])
+        # A repository you only cloned can be dropped, by the folder name the overview shows. It stays out afterwards.
+        from macwarden.setup import forget_sources
+        self.assertEqual(forget_sources(config, ["b"]), ["git-b"])
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        self.assertNotIn("git-b", [item["name"] for item in saved["collectors"]])
+        self.assertEqual([Path(item).parent.name for item in saved["collectors"][-1]["lockfiles"]], ["a", "c"])
+        self.assertEqual(add_sources(config, repositories=[str(work / "b")])[0], [])
+        with self.assertRaisesRegex(ValueError, "No such source"):
+            forget_sources(config, ["nowhere"])
+        # The name of a folder removes every repository directly inside it.
+        self.assertEqual(forget_sources(config, ["group"]), ["git-d"])
+        sources = [{"name": item["name"], "error": None, "last_success": BASE_TIME, "last_attempt": BASE_TIME} for item in collectors]
+        finding = {"source": "git-b", "level": 20, "title": "Credential found", "id": 1}
+        page = source_rows(sources, collectors, BASE_TIME, [finding])
+        # Three repositories share the folder "work" and fold into one row. It is open because one of them has a finding.
+        self.assertIn('<details class="fold state-open" open><summary><span class="dot"></span><strong>work</strong>'
+                      '<span class="size">3 repositories</span><span class="pill">1 open</span>', page)
+        self.assertLess(page.index("<h3>d</h3>"), page.index('class="fold'))
+        self.assertNotIn('class="fold', source_rows(sources[:6], collectors[:6], BASE_TIME, []))
 
     def test_homebrew_skipped_formulae_are_tolerated_only_on_request(self):
         def report(**fields):

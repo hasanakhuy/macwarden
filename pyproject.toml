@@ -25,7 +25,7 @@ classifiers = [
 ]
 
 [project.scripts]
-macwarden = "macwarden.__main__:main"
+macwarden = "macwarden.__main__:cli"
 
 [tool.setuptools]
 packages = ["macwarden"]

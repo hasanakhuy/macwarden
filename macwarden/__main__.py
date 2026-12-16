@@ -12,12 +12,12 @@ from pathlib import Path
 
 from . import __version__, menubar, setup
 from .core import (
-    LABELS, LIGHT_KINDS, Busy, configured_sources, local_notify, locked_state, open_report, parse_config, poll,
+    LABELS, LIGHT_KINDS, Busy, configured_sources, local_notify, locked_state, open_report, parse_config, poll, reading_state,
     prepare_state, record_snapshot, send_notice,
 )
 from .report import stamp, write_report, write_status
 from .setup import (
-    DEFAULT_STATE, TOOL_PATH, add_local_checks, add_sources, default_config, drop_retired, init_config, local_check,
+    DEFAULT_STATE, TOOL_PATH, add_local_checks, add_sources, find_repositories, forget_sources, refresh_python_roots, repository_lockfiles, default_config, drop_retired, init_config, local_check,
     write_private_json,
 )
 
@@ -46,7 +46,14 @@ DEMO = {
         "action": "Check that you want this program reachable from other devices. If not, quit it or switch the feature off.",
         "detail": "node listens on port 4321 on all network interfaces.",
     }],
+    "python-packages": [{
+        "key": "demo-python", "severity": "medium", "title": "Installed Python package has known vulnerabilities",
+        "action": "Update the package where it is installed, or delete the environment if you no longer use it.",
+        "detail": "examplelib 1.4.0: 3 known, for example OSV-2026-0004. Installed in shop/.venv.",
+        "url": "https://osv.dev/vulnerability/OSV-2026-0004",
+    }],
     "background-items": [],
+    "trusted-certificates": [],
     "system-updates": [],
     "domain-mx": [],
 }
@@ -59,6 +66,8 @@ DEMO_SOURCES = [
     {"kind": "system_updates", "name": "system-updates", "interval_minutes": 60},
     {"kind": "open_ports", "name": "open-ports", "interval_minutes": 15},
     {"kind": "background_items", "name": "background-items", "interval_minutes": 15},
+    {"kind": "trusted_certificates", "name": "trusted-certificates", "interval_minutes": 60},
+    {"kind": "python_packages", "name": "python-packages", "interval_minutes": 1440, "roots": ["/example/shop/.venv"]},
     {"kind": "dns", "name": "domain-mx", "interval_minutes": 60, "hostname": "company.example", "record_type": "MX"},
     {"kind": "gitleaks", "name": "git-shop", "interval_minutes": 1440, "path": "/example/shop"},
 ]
@@ -117,7 +126,27 @@ def write_overview(db, config, html, now):
 
 def run_pass(db, config, state, now, *, force=False, quick=False, html=None, no_notify=False):
     """One pass: check due sources, write the overview, notify. Returns the exit code."""
-    failed = poll(db, config["collectors"], now, force=force, force_kinds=LIGHT_KINDS if quick else ())
+    names = [source["name"] for source in config["collectors"]]
+    seen = {row["name"] for row in db.execute("SELECT name FROM sources")}
+    if html and seen and not seen.issuperset(names):
+        # New sources can take minutes on their first pass. Show them as pending right away instead of an outdated page.
+        try:
+            events, sources = view(db, names)
+            write_report(html, events, sources, now, collectors=config["collectors"], acknowledged=acknowledged_count(db, names))
+        except OSError:
+            pass
+    written = [time.monotonic()]
+
+    def progress():
+        # A first pass over many repositories takes minutes. The overview follows along once a minute.
+        if html and time.monotonic() - written[0] >= 60:
+            written[0] = time.monotonic()
+            try:
+                write_overview(db, config, html, now)
+            except OSError:
+                pass
+
+    failed = poll(db, config["collectors"], now, force=force, force_kinds=LIGHT_KINDS if quick else (), progress=progress)
     report_failed = False
     if html:
         try:
@@ -185,6 +214,8 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
     state = (args.state_dir or Path(DEFAULT_STATE)).expanduser().absolute()
     config_path = args.config.expanduser().absolute() if args.config else state / "monitor.json"
     print("Enabling Macwarden")
+    # Installed Python packages are checked with the same scanner as lockfiles, so the check only makes sense with it.
+    python = bool(shutil.which("osv-scanner", path=TOOL_PATH))
     if config_path.exists():
         retired = drop_retired(config_path)
         if retired:
@@ -193,14 +224,14 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
                 add_local_checks(config_path)
         _config, state = parse_config(config_path)
         if args.defaults:
-            fresh = add_local_checks(config_path)
+            fresh = add_local_checks(config_path, python=python)
             step("Standard checks added: " + ", ".join(fresh) if fresh else "All standard checks were already there.")
         else:
             step(f"Configuration found, left as it is: {config_path}")
     else:
         homebrew = not args.no_homebrew and bool(shutil.which("brew", path=TOOL_PATH))
         init_config(config_path, state, homebrew=False)
-        add_local_checks(config_path, homebrew=homebrew)
+        add_local_checks(config_path, homebrew=homebrew, python=python)
         document = json.loads(config_path.read_text(encoding="utf-8"))
         for source in document["collectors"]:
             if source["kind"] == "homebrew":
@@ -210,21 +241,42 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
         write_private_json(config_path, document)
         step(f"Configuration created: {config_path}")
     from .external import dns_baseline
+    repositories = list(args.repo)
+    if args.repos_under:
+        checked = {source.get("path") for source in json.loads(config_path.read_text(encoding="utf-8"))["collectors"]}
+        for folder in args.repos_under:
+            inside = find_repositories(folder)
+            fresh = [str(path) for path in inside if str(path) not in checked]
+            step(f"{len(inside)} repositories found under {folder}, {len(fresh)} of them new")
+            repositories.extend(fresh)
     added, skipped = add_sources(
-        config_path, repositories=args.repo, lockfiles=args.lockfile, domains=args.domain, lookup=dns_baseline,
+        config_path, repositories=repositories, lockfiles=args.lockfile, domains=args.domain, lookup=dns_baseline,
     )
     if added:
-        step("New checks: " + ", ".join(added))
+        step("New checks: " + ", ".join(added) if len(added) <= 12 else f"{len(added)} new checks.")
+    if python:
+        # A repository is more than its history: its dependency lists go into the package check as well.
+        lists = repository_lockfiles(json.loads(config_path.read_text(encoding="utf-8"))["collectors"])
+        more, _notes = add_sources(config_path, lockfiles=lists) if lists else ([], [])
+        if lists:
+            step(f"Dependency lists of your repositories added to the package check: {len(lists)}")
+        added += more
+    environments = refresh_python_roots(config_path, home)
+    if environments:
+        step(f"Python environments added to the package check: {len(environments)}")
     for text in skipped:
         note(text)
     config, state = parse_config(config_path)
-    step("Checking: " + ", ".join(source["name"] for source in config["collectors"]))
+    names = [source["name"] for source in config["collectors"]]
+    step("Checking: " + ", ".join(names) if len(names) <= 12 else f"Checking {len(names)} sources.")
     for name, result, message in local_check(config, state):
         if result is False:
             note(f"{name}: {message}")
     kinds = {source["kind"] for source in config["collectors"]}
-    wanted = [tool for kind, tool in (("gitleaks", "gitleaks"), ("osv", "osv-scanner")) if kind in kinds
-              and not shutil.which(tool, path=TOOL_PATH)]
+    wanted = list(dict.fromkeys(
+        tool for kind, tool in (("gitleaks", "gitleaks"), ("osv", "osv-scanner"), ("python_packages", "osv-scanner"))
+        if kind in kinds and not shutil.which(tool, path=TOOL_PATH)
+    ))
     if wanted:
         note("A tool is still missing for these checks: brew install " + " ".join(wanted))
 
@@ -302,6 +354,8 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
     switch_on = commands.add_parser("enable", help="Switch on: set up configuration, background service and menu bar")
     switch_on.add_argument("--repo", action="append", default=[], help="Check one of your Git repositories for credentials, repeatable")
+    switch_on.add_argument("--repos-under", action="append", default=[], metavar="FOLDER",
+                           help="Check every Git repository below this folder, repeatable")
     switch_on.add_argument("--lockfile", action="append", default=[], help="Check a lockfile for known vulnerabilities, repeatable")
     switch_on.add_argument("--domain", action="append", default=[], help="Watch the MX and NS records of one of your domains, repeatable")
     switch_on.add_argument("--state-dir", type=Path, help="Alternative private data directory")
@@ -317,6 +371,8 @@ def build_parser():
     commands.add_parser("open", help="Open the local overview in the browser")
     bar = commands.add_parser("menubar", help="Output for the menu bar item (called by SwiftBar)")
     bar.add_argument("launcher", nargs="?", help="Path of the launcher in the plugin folder")
+    forget = commands.add_parser("forget", help="Stop checking a source, for example a repository you only cloned")
+    forget.add_argument("name", nargs="+", help="Name of the source, the folder name the overview shows, or a folder that holds repositories")
     commands.add_parser("doctor", help="Check local prerequisites, without network access")
     commands.add_parser("notify-test", help="Show a macOS test notification without incident data")
     run = commands.add_parser("run", help="Check due sources and refresh the overview (used by the background service)")
@@ -395,6 +451,21 @@ def main(argv=None):
             if config.get("local_notify_open") is True:
                 print("Overview opened." if open_report(state / "status.html") else "The overview is missing. Run run --html first.")
             return 0
+        if args.command == "forget":
+            removed = forget_sources(config_path, args.name)
+            print("No longer checked: " + ", ".join(removed))
+            config, state = parse_config(config_path)
+            try:
+                with reading_state(state) as db:
+                    write_overview(db, config, state / "status.html", now)
+            except (OSError, ValueError, sqlite3.Error):
+                pass  # the next run writes the overview
+            return 0
+        if args.command == "status":
+            with reading_state(state) as db:
+                events, sources = view(db, [source["name"] for source in config["collectors"]], args.all)
+                print_view(events, sources)
+            return 0
         with locked_state(state) as db:
             if args.command == "run":
                 return run_pass(
@@ -415,13 +486,24 @@ def main(argv=None):
                 if (state / "status.html").is_file():
                     write_overview(db, config, state / "status.html", now)
                 return 0
-            events, sources = view(db, [source["name"] for source in config["collectors"]], getattr(args, "all", False))
-            print_view(events, sources)
         return 0
+    except BrokenPipeError:
+        raise  # handled in cli(): the reader of a pipe went away
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"Macwarden: {exc}", file=sys.stderr)
         return 2
 
 
+def cli():
+    """Entry point. A closed pipe, as in "macwarden status | head", ends quietly."""
+    try:
+        code = main()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        code = 0
+    return code
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli())

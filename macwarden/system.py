@@ -1,4 +1,4 @@
-"""Read-only checks of this Mac itself: pending system updates, listening network ports and background items."""
+"""Read-only checks of this Mac itself: pending system updates, listening ports, background items and trusted certificates."""
 
 from __future__ import annotations
 
@@ -6,16 +6,21 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import subprocess
 import time
 from calendar import timegm
 from pathlib import Path
 
 LSOF = "/usr/sbin/lsof"
+SECURITY = "/usr/bin/security"
+CERTIFICATE = re.compile(r"(?m)^Cert \d+: (.+?)\s*$")
+MAX_CERTIFICATES = 500
 LOOPBACK = {"127.0.0.1", "[::1]", "localhost"}
 # What the two listeners are that every current Mac shows, so the first findings explain themselves.
 KNOWN_LISTENERS = {
     "ControlCenter": " This is the AirPlay Receiver of macOS; it can be switched off in System Settings under AirDrop & Handoff.",
+    "AirPlay Receiver": " This lets other devices play to this Mac; it can be switched off in System Settings under AirDrop & Handoff.",
     "rapportd": " This is part of macOS and serves Handoff and other Continuity features between your Apple devices.",
 }
 ITEM_FOLDERS = ("~/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons")
@@ -228,8 +233,53 @@ def _system_updates(config: dict) -> list[dict]:
     return findings
 
 
+def _trust_settings(admin: bool) -> str:
+    """Asks macOS which certificates have their own trust settings, for this user or set by an administrator."""
+    try:
+        result = subprocess.run(
+            [SECURITY, "dump-trust-settings", *(["-d"] if admin else [])], env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError("Trusted certificates: security could not be run.") from None
+    output = result.stdout.decode("utf-8", "replace")
+    if result.returncode == 0:
+        return output
+    # With nothing set, the command says so and ends with an error status.
+    if "No Trust Settings were found" in output + result.stderr.decode("utf-8", "replace"):
+        return ""
+    raise RuntimeError(f"Trusted certificates: security failed (status {result.returncode}).")
+
+
+def _trusted_certificates(config: dict) -> list[dict]:
+    """Reports certificates that were given trust settings after the first run. Only their names are compared."""
+    current = {}
+    for admin, who in ((False, "this user"), (True, "an administrator")):
+        for name in CERTIFICATE.findall(_trust_settings(admin)):
+            current[f'{"admin" if admin else "user"}:{name}'] = f"{name}, set by {who}"
+    if len(current) > MAX_CERTIFICATES:
+        raise RuntimeError("Trusted certificates: more entries than expected.")
+    memory = _memory(config)
+    try:
+        known = json.loads(memory.read_text(encoding="utf-8"))["known"]
+        if not isinstance(known, dict):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        # First run: what is trusted now is the starting point. Only later additions are reported.
+        _save(memory, dict.fromkeys(current, 1))
+        return []
+    return [{
+        "key": f"trust:{key}", "severity": "high", "title": "New certificate with its own trust settings",
+        "action": "Check that you or your employer installed it. A certificate you do not know can let someone read "
+                  "your encrypted traffic. Remove it in Keychain Access if in doubt, acknowledge it if it is intended.",
+        "detail": text + ".",
+    } for key, text in sorted(current.items()) if key not in known]
+
+
 def collect(config: dict) -> list[dict]:
     """Return what is pending, exposed or newly started, as findings the user can act on or acknowledge."""
+    if config["kind"] == "trusted_certificates":
+        return _trusted_certificates(config)
     if config["kind"] == "system_updates":
         return _system_updates(config)
     if config["kind"] == "open_ports":

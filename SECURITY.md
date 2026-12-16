@@ -37,6 +37,7 @@ Programs it starts, all part of macOS and called by absolute path with a reduced
 | `/usr/bin/codesign` | verify the signature of apps you name |
 | `/usr/bin/dig` | DNS checks |
 | `/usr/sbin/lsof` | list listening network ports |
+| `/usr/bin/security` | list certificates with their own trust settings |
 
 Optional programs you install yourself and that run only for the matching source: `brew`, `osv-scanner`, `gitleaks`, `git`. A scanner is not started if its program file is writable by others or belongs to another user.
 

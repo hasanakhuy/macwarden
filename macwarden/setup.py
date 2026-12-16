@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .core import prepare_state
+from .core import MAX_SOURCES, prepare_state
 
 DEFAULT_STATE = "~/Library/Application Support/Macwarden"
 AGENT_NAME = "local.macwarden"
@@ -68,7 +68,112 @@ def drop_retired(config_path):
     return [str(source.get("name")) for source in gone]
 
 
-def add_local_checks(config_path, *, homebrew=False, verify_apps=()):
+PYTHON_HOMES = ("~/.local/pipx/venvs", "~/.local/share/uv/tools", "~/Library/Python", "/opt/homebrew/lib", "/usr/local/lib")
+
+
+def python_roots(sources, home=None):
+    """Where Python packages are installed: the usual places for pip, pipx and uv, and the environments inside your repositories."""
+    home = Path(home or Path.home())
+    places = [Path(str(home) + item[1:]) if item.startswith("~") else Path(item) for item in PYTHON_HOMES]
+    for source in sources:
+        if source.get("kind") == "gitleaks" and isinstance(source.get("path"), str):
+            places.extend(Path(source["path"]) / name for name in (".venv", "venv"))
+    return [str(place) for place in places if place.is_dir()][:256]
+
+
+def refresh_python_roots(config_path, home=None):
+    """Adds environments that appeared since the last "enable", for example in a newly added repository."""
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    added = []
+    for source in document["collectors"]:
+        if source.get("kind") == "python_packages" and isinstance(source.get("roots"), list):
+            added = [root for root in python_roots(document["collectors"], home) if root not in source["roots"]]
+            source["roots"] = (source["roots"] + added)[:256]
+    if added:
+        write_private_json(config_path, document)
+    return added
+
+
+LOCKFILES = ("uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")
+
+
+def repository_lockfiles(sources):
+    """The dependency lists at the top of the repositories that are checked and not yet part of a package check."""
+    watched = {item for source in sources if source.get("kind") == "osv" for item in source.get("lockfiles", [])}
+    found = []
+    for source in sources:
+        if source.get("kind") == "gitleaks" and isinstance(source.get("path"), str):
+            found.extend(str(Path(source["path"]) / name) for name in LOCKFILES if (Path(source["path"]) / name).is_file())
+    return [item for item in found if item not in watched]
+
+
+def forget_sources(config_path, wanted):
+    """Removes sources by their configured name, by the folder name the overview shows, or all repositories in a folder.
+
+    Returns the names removed.
+    A removed repository is remembered, so "enable --repos-under" does not add it again.
+    """
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    sources = document["collectors"]
+
+    def known_as(source):
+        if source.get("kind") == "gitleaks" and source.get("path"):
+            path = Path(str(source["path"]))
+            return {source["name"], path.name, path.parent.name}
+        return {source["name"]}
+
+    gone = [source for source in sources if known_as(source).intersection(wanted)]
+    missing = [item for item in wanted if not any(item in known_as(source) for source in gone)]
+    if missing:
+        raise ValueError("No such source: " + ", ".join(missing))
+    if len(gone) == len(sources):
+        raise ValueError("At least one source has to stay. To switch everything off: macwarden disable")
+    document["collectors"] = [source for source in sources if source not in gone]
+    paths = [source["path"] for source in gone if source.get("kind") == "gitleaks" and isinstance(source.get("path"), str)]
+    if paths:
+        document["skip_repositories"] = sorted(set(document.get("skip_repositories", [])) | set(paths))[:500]
+        # Its dependency lists and environments go with it.
+        for source in document["collectors"]:
+            for field in ("lockfiles", "roots"):
+                if isinstance(source.get(field), list):
+                    kept = [item for item in source[field] if not any(Path(item).is_relative_to(path) for path in paths)]
+                    source[field] = kept if kept or field == "lockfiles" else source[field]
+        document["collectors"] = [
+            source for source in document["collectors"]
+            if not (source.get("kind") == "osv" and source.get("lockfiles") == [])
+        ]
+    write_private_json(config_path, document)
+    return [source["name"] for source in gone]
+
+
+def find_repositories(folder, depth=4, limit=200):
+    """The Git repositories below a folder. Hidden folders and the inside of a repository are not searched."""
+    found = []
+
+    def walk(place, left):
+        if len(found) >= limit:
+            return
+        if (place / ".git").exists():
+            found.append(place)
+            return
+        if left == 0:
+            return
+        try:
+            names = sorted(entry.name for entry in os.scandir(place) if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            return
+        for name in names:
+            if not name.startswith(".") and name not in ("node_modules", "venv", "Library"):
+                walk(place / name, left - 1)
+
+    root = Path(folder).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"Not a directory: {root}")
+    walk(root, depth)
+    return found
+
+
+def add_local_checks(config_path, *, homebrew=False, verify_apps=(), python=False):
     document = json.loads(config_path.read_text(encoding="utf-8"))
     sources = document["collectors"]
     kinds = {source["kind"] for source in sources}
@@ -85,9 +190,17 @@ def add_local_checks(config_path, *, homebrew=False, verify_apps=()):
         additions.append({"kind": "open_ports", "name": "open-ports", "interval_minutes": 15})
     if "background_items" not in kinds:
         additions.append({"kind": "background_items", "name": "background-items", "interval_minutes": 15})
+    if "trusted_certificates" not in kinds:
+        additions.append({"kind": "trusted_certificates", "name": "trusted-certificates", "interval_minutes": 60})
+    roots = python_roots(sources) if python else []
+    if roots and "python_packages" not in kinds:
+        additions.append({
+            "kind": "python_packages", "name": "python-packages", "interval_minutes": 1440, "offline": True,
+            "refresh_db": True, "roots": roots,
+        })
     if homebrew and "homebrew" not in kinds:
         additions.append({"kind": "homebrew", "name": "homebrew", "interval_minutes": 1440, "timeout_seconds": 240})
-    if len(sources) + len(additions) > 64 or names.intersection(source["name"] for source in additions):
+    if len(sources) + len(additions) > MAX_SOURCES or names.intersection(source["name"] for source in additions):
         raise ValueError("New local sources collide with the existing configuration.")
     if additions:
         sources.extend(additions)
@@ -112,13 +225,17 @@ def add_sources(config_path, *, repositories=(), lockfiles=(), domains=(), looku
     taken = {source["name"] for source in sources}
     added, skipped = [], []
     known = {source.get("path") for source in sources if source["kind"] == "gitleaks"}
+    left_out = set(document.get("skip_repositories", []))
     for repo in sorted({Path(value).expanduser().resolve() for value in repositories}):
         if not repo.is_dir():
             raise ValueError(f"Not a directory: {repo}")
+        if str(repo) in left_out:
+            continue  # removed with "forget"; a later --repos-under must not bring it back
         if str(repo) in known:
             skipped.append(f"{repo.name} is already being checked.")
             continue
         added.append({"kind": "gitleaks", "name": _free_name(f"git-{repo.name}", taken), "interval_minutes": 1440, "path": str(repo)})
+    extended = False
     watched = {item for source in sources if source["kind"] == "osv" for item in source.get("lockfiles", [])}
     fresh = []
     for lockfile in sorted({Path(value).expanduser().resolve() for value in lockfiles}):
@@ -128,7 +245,12 @@ def add_sources(config_path, *, repositories=(), lockfiles=(), domains=(), looku
             skipped.append(f"{lockfile.name} is already being checked.")
         else:
             fresh.append(str(lockfile))
-    if fresh:
+    existing = next((source for source in sources if source["kind"] == "osv" and isinstance(source.get("lockfiles"), list)), None)
+    if fresh and existing:
+        # One package check for all projects, so the overview does not grow by a tile per lockfile.
+        existing["lockfiles"].extend(fresh)
+        extended = True
+    elif fresh:
         added.append({
             "kind": "osv", "name": _free_name("packages", taken), "interval_minutes": 1440, "offline": True,
             "refresh_db": True, "lockfiles": fresh,
@@ -149,9 +271,9 @@ def add_sources(config_path, *, repositories=(), lockfiles=(), domains=(), looku
             })
             # The baseline is whatever the resolver says today, so the user has to confirm it once.
             skipped.append(f"Baseline for {kind} of {domain}: {', '.join(values)}. Check that these records are yours.")
-    if len(sources) + len(added) > 64:
-        raise ValueError("More than 64 sources are not possible.")
-    if added:
+    if len(sources) + len(added) > MAX_SOURCES:
+        raise ValueError(f"More than {MAX_SOURCES} sources are not possible.")
+    if added or extended:
         sources.extend(added)
         write_private_json(config_path, document)
     return [source["name"] for source in added], skipped

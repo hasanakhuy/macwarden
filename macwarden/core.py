@@ -15,7 +15,11 @@ from urllib.parse import quote, urlencode, urlsplit
 
 LEVELS = {"low": 10, "medium": 20, "high": 30, "critical": 40}
 LABELS = {10: "Low", 20: "Medium", 30: "High", 40: "Critical"}
-KINDS = {"osv", "gitleaks", "homebrew", "mac_inventory", "system_updates", "open_ports", "background_items", "dns"}
+KINDS = {
+    "osv", "python_packages", "gitleaks", "homebrew", "mac_inventory", "system_updates", "open_ports", "background_items",
+    "trusted_certificates", "dns",
+}
+MAX_SOURCES = 256
 # Source kinds of earlier versions. "enable" drops them from a configuration instead of failing on it.
 RETIRED_KINDS = {
     "event_file", "website", "advisory_inventory", "mac_defender_health", "microsoft_defender", "entra_audit", "entra_risk",
@@ -82,8 +86,8 @@ def parse_config(path):
         raise ValueError("The configuration needs version: 1.")
     state = private_path(config.get("state_dir", "~/Library/Application Support/Macwarden"), "state_dir")
     collectors = config.get("collectors")
-    if not isinstance(collectors, list) or not 1 <= len(collectors) <= 64:
-        raise ValueError("Configure 1 to 64 sources.")
+    if not isinstance(collectors, list) or not 1 <= len(collectors) <= MAX_SOURCES:
+        raise ValueError(f"Configure 1 to {MAX_SOURCES} sources.")
     names = set()
     for source in collectors:
         if not isinstance(source, dict) or not isinstance(source.get("kind"), str) or source["kind"] not in KINDS:
@@ -142,6 +146,17 @@ def locked_state(state):
             yield connection
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def reading_state(state):
+    """For looking only. Takes no lock and opens the data read-only, so it works while a run is in progress."""
+    db_path = Path(state) / "monitor.sqlite3"
+    if db_path.is_symlink() or not db_path.is_file():
+        raise ValueError("Nothing has been checked yet. Run: macwarden check")
+    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as connection:
+        connection.row_factory = sqlite3.Row
+        yield connection
 
 
 def clean_text(value, size):
@@ -246,13 +261,13 @@ def record_failure(db, source, error, now):
 
 def collect(source):
     kind = source["kind"]
-    if kind in {"osv", "gitleaks", "homebrew"}:
+    if kind in {"osv", "python_packages", "gitleaks", "homebrew"}:
         from . import developer
         return developer.collect(source)
     if kind == "mac_inventory":
         from . import mac_inventory
         return mac_inventory.collect(source)
-    if kind in {"system_updates", "open_ports", "background_items"}:
+    if kind in {"system_updates", "open_ports", "background_items", "trusted_certificates"}:
         from . import system
         return system.collect(source)
     from . import external
@@ -260,10 +275,10 @@ def collect(source):
 
 
 # Sources that finish within seconds. A quick run checks them right away, all others only when due.
-LIGHT_KINDS = frozenset({"dns", "system_updates", "open_ports", "background_items"})
+LIGHT_KINDS = frozenset({"dns", "system_updates", "open_ports", "background_items", "trusted_certificates"})
 
 
-def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect):
+def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect, progress=None):
     failed = []
     for source in sources:
         name = source["name"]
@@ -285,6 +300,8 @@ def poll(db, sources, now, *, force=False, force_kinds=(), receiver=collect):
         except Exception as exc:  # noqa: BLE001 - one broken check must never stop the others or the overview
             record_failure(db, source, RuntimeError(f"Unexpected error in this check: {type(exc).__name__}."), now)
             failed.append(name)
+        if progress:
+            progress()
     return failed
 
 

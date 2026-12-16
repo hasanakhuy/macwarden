@@ -63,9 +63,12 @@ section { margin-top: 2rem; }
 h2 { font-size: 1.15rem; font-weight: 700; }
 .lede { color: var(--muted); font-size: .88rem; margin-top: .15rem; max-width: 46rem; }
 .stack { margin-top: .8rem; display: grid; gap: .7rem; }
-.urgent { background: var(--alarm-wash); border: 1px solid transparent; border-radius: 1.1rem; padding: 1.15rem 1.3rem; }
-.urgent h3 { font-size: 1.15rem; font-weight: 700; line-height: 1.25; margin-top: .5rem; }
-.urgent .from { color: var(--muted); font-size: .84rem; margin-top: .15rem; }
+.urgent { background: var(--alarm-wash); border: 1px solid transparent; border-radius: .9rem; padding: .75rem 1.1rem; }
+.urgent > summary { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto 1rem; gap: .8rem; align-items: baseline; }
+.urgent > summary::after { content: "+"; color: var(--muted); font-weight: 600; text-align: right; }
+.urgent[open] > summary::after { content: "\\2212"; }
+.urgent .what { font-weight: 700; }
+.urgent .count { color: var(--muted); font-size: .84rem; }
 .do { margin-top: .65rem; font-size: .95rem; }
 .do strong { font-weight: 700; }
 summary { cursor: pointer; list-style: none; }
@@ -101,6 +104,13 @@ summary::-webkit-details-marker { display: none; }
 .state-waiting { --tone: var(--quiet); --wash: var(--quiet-wash); }
 .state-error { --tone: var(--alarm); --wash: var(--alarm-wash); }
 .state-open { --tone: var(--warn); --wash: var(--warn-wash); }
+.fold { margin-top: .9rem; }
+.fold > summary { display: flex; align-items: center; gap: .55rem; padding: .75rem 1.1rem; background: var(--tile); border: 1px solid var(--line); border-radius: .9rem; }
+.fold > summary .dot { flex: none; width: .62rem; height: .62rem; border-radius: 50%; background: var(--tone); }
+.fold > summary .size { flex: 1; color: var(--muted); font-size: .86rem; }
+.fold > summary .pill { flex: none; font-size: .76rem; font-weight: 700; color: var(--tone); background: var(--wash); border-radius: 99rem; padding: .12rem .6rem; }
+.fold > summary::after { content: "+"; color: var(--muted); font-weight: 600; }
+.fold[open] > summary::after { content: "\\2212"; }
 .tier { margin-top: 1.4rem; font-size: 1rem; font-weight: 700; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; }
 .tier span { color: var(--muted); font-size: .86rem; font-weight: 400; }
 .source { position: relative; }
@@ -179,6 +189,15 @@ def ack_hint(events):
     return f'<p class="ack">Acknowledge with <code>macwarden ack {numbers}</code></p>'
 
 
+def urgent_bundles(events):
+    """Urgent findings as the cards of the overview: related ones together, and one card per source and kind of finding."""
+    bundles = {}
+    for group in group_events([event for event in events if event["level"] >= 30]).values():
+        key = (tuple(sorted({event["source"] for event in group})), group[0]["title"])
+        bundles.setdefault(key, []).extend(group)
+    return list(bundles.values())
+
+
 def urgent_cards(groups, names=None):
     names = names or {}
     cards = []
@@ -186,7 +205,7 @@ def urgent_cards(groups, names=None):
         lead = group[0]
         sources = sorted({names.get(event["source"], event["source"]) for event in group})
         notes = []
-        for event in group:
+        for event in group[:URGENT_LINES]:
             pieces = [f"#{event['id']}"]
             if event["asset"]:
                 pieces.append(esc(event["asset"]))
@@ -198,52 +217,74 @@ def urgent_cards(groups, names=None):
                 line += f'<br><span class="ref">{esc(event["detail"])}</span>'
             link = safe_link(event["url"], "View at the source") if event["url"] else ""
             notes.append(f"<li>{line}{' ' + link if link.startswith('<a') else ''}</li>")
+        if len(group) > URGENT_LINES:
+            notes.append(f"<li>and {len(group) - URGENT_LINES} more of this kind</li>")
+        # One row per source and kind of finding. A single incident is open, several start closed and open on click.
         cards.append(
-            f'<article class="urgent"><span class="chip lvl-{lead["level"]}">{LABELS[lead["level"]]}</span>'
-            f'<h3>{esc(lead["title"])}</h3><p class="from">Reported by {esc(", ".join(sources))}</p>'
+            f'<details class="urgent"{" open" if len(groups) == 1 else ""}><summary>'
+            f'<span class="chip lvl-{lead["level"]}">{LABELS[lead["level"]]}</span>'
+            f'<span class="what">{esc(lead["title"])}</span>'
+            f'<span class="count">{esc(", ".join(sources))}{f" · {len(group)} findings" if len(group) > 1 else ""}</span></summary>'
             f'<p class="do"><strong>Do first:</strong> {esc(lead["action"])}</p>'
-            f'<div class="inside" style="padding-left:0"><ul>{"".join(notes)}</ul>{ack_hint(group)}</div></article>'
+            f'<div class="inside" style="padding-left:0"><ul>{"".join(notes)}</ul>{ack_hint(group)}</div></details>'
         )
-    return f'<div class="stack">{"".join(cards)}</div>'
+    # A handful is readable at a glance. Beyond that the rest waits behind one row.
+    first, rest = cards[:URGENT_SHOWN], cards[URGENT_SHOWN:]
+    more = (
+        f'<details class="more"><summary>{len(rest)} more urgent {"incident" if len(rest) == 1 else "incidents"}</summary>'
+        f'<div class="stack" style="margin-top:.8rem">{"".join(rest)}</div></details>' if rest else ""
+    )
+    return f'<div class="stack">{"".join(first)}</div>{more}'
+
+
+URGENT_SHOWN = 8
+URGENT_LINES = 6
 
 
 def routine_bundles(events):
-    """Groups findings below level high: one bundle per package, otherwise one per source and title."""
+    """Groups findings below level high into the rows of the overview: one per severity and kind of finding."""
     bundles = {}
     for event in events:
-        parts = package_parts(event)
-        key = (event["level"], event["source"], event["title"], *(parts[:2] if parts else ("", "")))
-        bundles.setdefault(key, []).append(event)
+        bundles.setdefault((event["level"], event["title"]), []).append(event)
     return bundles
 
 
 def routine_rows(events, names=None):
-    """Groups medium and low findings per package or per title into one expandable row."""
+    """One expandable row per kind of finding. Inside, the checks that reported it, and each package once."""
     names = names or {}
-    bundles = routine_bundles(events)
     rows = []
-    for (level, source, title, name, version), members in sorted(
-        bundles.items(), key=lambda item: (-item[0][0], -len(item[1]), item[0][3] or item[0][2])
-    ):
-        if name:
-            what = f'{esc(name)} <small>{esc(version)}</small>'
-            count = plural(len(members), "vulnerability", "vulnerabilities")
-            items = "".join(
-                f'<li>#{event["id"]} <span class="ref">{safe_link(event["url"], package_parts(event)[2])}</span></li>'
-                for event in members
-            )
-        else:
-            what = esc(title)
-            count = esc(names.get(source, source))
-            items = "".join(
-                f'<li>#{event["id"]} <span class="ref">{esc(event["detail"] or "No further details.")}</span>'
-                f'{" " + safe_link(event["url"], "Source") if event["url"] else ""}</li>'
-                for event in members
-            )
+    for (level, title), members in sorted(routine_bundles(events).items(), key=lambda item: (-item[0][0], -len(item[1]), item[0][1])):
+        by_source = {}
+        for event in members:
+            by_source.setdefault(names.get(event["source"], event["source"]), []).append(event)
+        parts = []
+        for where, found in sorted(by_source.items(), key=lambda item: (-len(item[1]), item[0])):
+            packages = {}
+            for event in found:
+                package = package_parts(event)
+                if package:
+                    packages.setdefault((package[0], package[1]), []).append(safe_link(event["url"], package[2]))
+            if packages and sum(len(links) for links in packages.values()) == len(found):
+                lines = [
+                    f'{esc(name)} <small>{esc(version)}</small> <span class="ref">'
+                    f'{", ".join(links[:4])}{f" and {len(links) - 4} more" if len(links) > 4 else ""}</span>'
+                    for (name, version), links in sorted(packages.items(), key=lambda item: (-len(item[1]), item[0]))
+                ]
+            else:
+                lines = [
+                    f'#{event["id"]} <span class="ref">{esc(event["detail"] or "No further details.")}</span>'
+                    f'{" " + safe_link(event["url"], "Source") if event["url"] else ""}' for event in found
+                ]
+            # With several checks behind one row, each line starts with the check it comes from.
+            lead = f"<strong>{esc(where)}</strong> " if len(by_source) > 1 else ""
+            parts.extend(f"<li>{lead}{line}</li>" for line in lines)
+        count = esc(next(iter(by_source))) if len(by_source) == 1 else f"{len(by_source)} checks"
+        if len(members) > 1:
+            count += f" · {len(members)} findings"
         rows.append(
             f'<details class="row"><summary><span class="chip lvl-{level}">{LABELS[level]}</span>'
-            f'<span class="what">{what}</span><span class="count">{count}</span></summary>'
-            f'<div class="inside"><p>{esc(members[0]["action"])}</p><ul>{items}</ul>{ack_hint(members)}</div></details>'
+            f'<span class="what">{esc(title)}</span><span class="count">{count}</span></summary>'
+            f'<div class="inside"><p>{esc(members[0]["action"])}</p><ul>{"".join(parts)}</ul>{ack_hint(members)}</div></details>'
         )
     return f'<div class="stack">{"".join(rows)}</div>'
 
@@ -255,7 +296,9 @@ SUBJECTS = {
     "open_ports": "Programs that accept connections from the network",
     "background_items": "New or changed programs that start by themselves",
     "gitleaks": "Credentials in the Git history",
-    "osv": "Known vulnerabilities in the packages",
+    "trusted_certificates": "Certificates this Mac was told to trust",
+    "python_packages": "Known vulnerabilities in installed Python packages",
+    "osv": "Known vulnerabilities in the packages your projects depend on",
 }
 
 
@@ -274,7 +317,8 @@ def label(collector):
     if kind == "gitleaks" and collector.get("path"):
         return Path(str(collector["path"])).name
     if kind == "osv" and collector.get("lockfiles"):
-        return ", ".join(sorted({Path(str(item)).parent.name for item in collector["lockfiles"]}))
+        folders = sorted({Path(str(item)).parent.name for item in collector["lockfiles"]})
+        return ", ".join(folders) if len(folders) <= 2 else f"{len(folders)} projects"
     if kind == "dns" and collector.get("hostname"):
         return f'{collector["hostname"]} {collector.get("record_type", "")}'.strip()
     return collector.get("name", "")
@@ -319,14 +363,16 @@ TIERS = (
     (3, "Additional", "Your own projects and domains."),
 )
 TIER_OF = {
-    "system_updates": 1, "open_ports": 1, "background_items": 1,
-    "mac_inventory": 2, "homebrew": 2,
+    "system_updates": 1, "open_ports": 1, "background_items": 1, "trusted_certificates": 1,
+    "mac_inventory": 2, "homebrew": 2, "python_packages": 2,
     "osv": 3, "gitleaks": 3, "dns": 3,
 }
 EXPLAIN = {
     "system_updates": "Uses what macOS found on its own last check and contacts no update server. A macOS update turns urgent after a few days.",
     "open_ports": "Each one is a finding until you acknowledge it, so every listener is approved once. Programs that only listen on this Mac itself are left out.",
     "background_items": "Compared with the state of the first run, because this is how unwanted software makes itself stay.",
+    "trusted_certificates": "Compared with the state of the first run. A certificate you did not add can let someone read your encrypted traffic. Only the names are compared.",
+    "python_packages": "Reads which packages pip, pipx and uv installed, in your projects and for your user, and compares them with the public vulnerability database. Nothing is imported or run.",
     "mac_inventory": "Looks for paths that others can write to and at the code signature of apps you name. Nothing that is found gets started.",
     "homebrew": "Homebrew does the lookup and fetches the public vulnerability database for it.",
     "osv": "Compared with the public vulnerability database. A known malicious version is urgent, a known vulnerability is not.",
@@ -335,20 +381,62 @@ EXPLAIN = {
 }
 
 
-def source_tile(source, collector, now, findings):
-    """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works and its schedule."""
-    count = len(findings)
+def tile_state(source, findings):
+    """The pill of a tile and its colour: failed, pending, urgent, open or healthy."""
     urgent = sum(event["level"] >= 30 for event in findings)
     if source["error"]:
-        status, state = "Failed", "error"
-    elif source["last_success"] is None:
-        status, state = "Pending", "waiting"
-    elif urgent:
-        status, state = f"{urgent} urgent", "error"
-    elif count:
-        status, state = f"{count} open", "open"
-    else:
-        status, state = "Healthy", "ok"
+        return "Failed", "error"
+    if source["last_success"] is None:
+        return "Pending", "waiting"
+    if urgent:
+        return f"{urgent} urgent", "error"
+    if findings:
+        return f"{len(findings)} open", "open"
+    return "Healthy", "ok"
+
+
+FOLD_FROM = 7  # tiles in one group before repositories are folded by their parent folder
+
+
+def folded(members, known, by_source, tile):
+    """Tiles of one group. With many repositories, those sharing a parent folder collapse into one row that opens on click."""
+    parents = {}
+    for item in members:
+        collector = known.get(item["name"]) or {}
+        if collector.get("kind") == "gitleaks" and collector.get("path"):
+            parents.setdefault(Path(str(collector["path"])).parent.name, []).append(item)
+    folds = {name: items for name, items in parents.items() if len(items) >= 3} if len(members) >= FOLD_FROM else {}
+    inside = {item["name"] for items in folds.values() for item in items}
+    parts = []
+    loose = "".join(tile(item) for item in members if item["name"] not in inside)
+    if loose:
+        parts.append(f'<div class="sources">{loose}</div>')
+    for name, items in sorted(folds.items()):
+        states = [tile_state(item, by_source.get(item["name"], [])) for item in items]
+        findings = [event for item in items for event in by_source.get(item["name"], [])]
+        failed = sum(text == "Failed" for text, _ in states)
+        urgent = sum(event["level"] >= 30 for event in findings)
+        if failed:
+            status, state = f"{failed} failed", "error"
+        elif urgent:
+            status, state = f"{urgent} urgent", "error"
+        elif findings:
+            status, state = f"{len(findings)} open", "open"
+        elif any(text == "Pending" for text, _ in states):
+            status, state = "Pending", "waiting"
+        else:
+            status, state = "Healthy", "ok"
+        parts.append(
+            f'<details class="fold state-{state}"{" open" if state in ("error", "open") else ""}><summary><span class="dot"></span>'
+            f'<strong>{esc(name)}</strong><span class="size">{len(items)} repositories</span><span class="pill">{status}</span></summary>'
+            f'<div class="sources">{"".join(tile(item) for item in items)}</div></details>'
+        )
+    return "".join(parts)
+
+
+def source_tile(source, collector, now, findings):
+    """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works and its schedule."""
+    status, state = tile_state(source, findings)
     about = f'<p class="about">{esc(subject(collector))}</p>' if collector else ""
     problem = f'<p class="problem">{esc(source["error"])}</p>' if source["error"] else ""
     checked = f'<p class="when">Checked {esc(brief(source["last_success"], now))}</p>' if source["last_success"] is not None else '<p class="when">Not checked yet</p>'
@@ -393,8 +481,8 @@ def source_rows(sources, collectors=None, now=None, events=()):
         members = sorted((source for source in sources if tier(source) == number), key=attention)
         if not members:
             continue
-        tiles = "".join(source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], [])) for item in members)
-        groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3><div class="sources">{tiles}</div>')
+        tiles = folded(members, known, by_source, lambda item: source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], [])))
+        groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3>{tiles}')
     # Without configuration details, as in an old call, everything lands in one group without a heading.
     return "".join(groups) if collectors else f'<div class="sources">{"".join(source_tile(item, None, now, by_source.get(item["name"], [])) for item in sources)}</div>'
 
@@ -438,7 +526,7 @@ def figure(label, value, tone=""):
 def write_report(
     destination, events, sources, now, *, demo=False, collectors=None, acknowledged=None,
 ):
-    urgent_groups = list(group_events([event for event in events if event["level"] >= 30]).values())
+    urgent_groups = urgent_bundles(events)
     medium = [event for event in events if event["level"] == 20]
     low = [event for event in events if event["level"] < 20]
     failed = sum(bool(source["error"]) for source in sources)
@@ -476,7 +564,7 @@ def write_report(
     if medium:
         sections.append(
             '<section aria-labelledby="routine"><h2 id="routine">Handle when convenient</h2>'
-            f'<p class="lede">{plural(len(medium), "finding", "findings")}, grouped by package or topic. '
+            f'<p class="lede">{plural(len(medium), "finding", "findings")}, one row per kind of finding. '
             f'Click a row for details.</p>{medium_rows}</section>'
         )
     if low:
@@ -525,7 +613,7 @@ def write_status(destination, events, sources, now, *, collectors=None):
     """Writes the state as a small JSON file. The menu bar item reads only this file."""
     known = {item.get("name"): item for item in collectors or []}
     names = labels(collectors)
-    urgent = list(group_events([event for event in events if event["level"] >= 30]).values())
+    urgent = urgent_bundles(events)  # the same cards as on the page, so the menu bar counts alike
     rows = []
     for source in sources:
         collector = known.get(source["name"], {})

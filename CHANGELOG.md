@@ -4,6 +4,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## 0.4.0 - 2026-12-16
 
+### Added
+
+- `python_packages`: checks the Python packages that pip, pipx and uv installed, in the environments of your repositories and for your user, against the public vulnerability database. It reads the `dist-info` folders on disk and runs nothing. One finding per installed version, however many advisories it has. Needs OSV-Scanner. `macwarden enable --defaults` adds it.
+- `trusted_certificates`: reports certificates that were given their own trust settings since the first run. `macwarden enable --defaults` adds it.
+- `macwarden enable --repos-under FOLDER` adds every Git repository below a folder. With seven or more tiles in a group, repositories that share a parent folder fold into one row; a row with findings starts open.
+- `enable` adds the dependency lists at the top of your repositories (`uv.lock`, `poetry.lock`, `Pipfile.lock`, `requirements.txt`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`) to the package check when OSV-Scanner is installed. New lockfiles join the existing package check instead of creating another source.
+- Several potential secrets in one repository are one finding that names the files, instead of one urgent finding per place.
+- Fewer false alarms from the secret scan: a match of the guessing rule `generic-api-key` is a possible secret of medium severity, no longer an urgent one, and the Azure Data Factory fields `encryptedCredential` and `customizedCheckpointKey` are left out. `ignore_files` and `ignore_fields` on a `gitleaks` source leave out more. Every repository is searched in full once after this update.
+- `macwarden forget NAME` stops checking a source, for example a repository you only cloned.
+- "Handle when convenient" is one row per kind of finding, with the checks that reported it and each package once inside.
+- Urgent findings are one row per source and kind of finding, opening on click. A single one starts open; beyond eight the rest folds into one row.
+- A repository with an Azure DevOps remote over SSH is no longer reported as an incomplete secret scan.
+- Up to 256 sources instead of 64.
+- During a long run the overview is rewritten once a minute, and newly added sources appear as pending right away.
+- `macwarden status` works while a run is in progress.
+
 ### Changed
 
 - The overview groups the checks by importance: this Mac itself, the installed software, your projects and domains. `"priority": 1`, `2` or `3` on a source moves it.

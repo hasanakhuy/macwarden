@@ -25,6 +25,11 @@
       "interval_minutes": 15
     },
     {
+      "kind": "trusted_certificates",
+      "name": "trusted-certificates",
+      "interval_minutes": 60
+    },
+    {
       "kind": "homebrew",
       "name": "homebrew",
       "interval_minutes": 1440,
