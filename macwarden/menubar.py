@@ -137,9 +137,11 @@ def render(state, launcher=None, now=None):
     healthy = sum(source.get("state") == "ok" for source in sources)
     summary = f"Sources: {healthy} of {len(sources)} healthy"
     lines.extend(["---", line(summary, color=AMBER) if healthy < len(sources) else line(summary)])
-    # The sources sit in a submenu, so the menu itself stays short.
+    # Only what is not healthy is listed, in a submenu. The overview has every source.
     for source in sources:
         condition = source.get("state")
+        if condition == "ok":
+            continue
         mark, tint = SOURCE_MARKS.get(condition, ("questionmark.circle", GREY))
         text = (
             f'--:{mark}: {source.get("name", "?")}: {LABELS.get(condition, "unknown")}, '

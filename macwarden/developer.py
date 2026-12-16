@@ -386,6 +386,12 @@ def _offline_database_problem(cache: Path | None, ecosystems: set[str], *, verif
 GIT_ENV = {
     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
     "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+    # A repository carries its own Git configuration, and some settings name a program for Git to start.
+    # These overrides rank above the repository's file, so reading a repository never starts one of them.
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "log.showSignature", "GIT_CONFIG_VALUE_1": "false",
+    "GIT_CONFIG_KEY_2": "core.hooksPath", "GIT_CONFIG_VALUE_2": "/dev/null",
 }
 OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 
@@ -558,12 +564,7 @@ def _gitleaks_findings(config: dict) -> list[dict]:
             arguments.append("--log-opts=--all --full-history --no-ext-diff --no-textconv" + exclusions)
         arguments.extend(["--", str(path)])
         result = _scan(config, tool, arguments, cwd=isolated, environment={
-            "GITLEAKS_CONFIG_TOML": "[extend]\nuseDefault = true\n",
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": "/dev/null",
-            "GIT_NO_REPLACE_OBJECTS": "1",
-            "GIT_NO_LAZY_FETCH": "1",
-            "GIT_TERMINAL_PROMPT": "0",
+            "GITLEAKS_CONFIG_TOML": "[extend]\nuseDefault = true\n", **GIT_ENV,
         })
 
     # Gitleaks cannot build web links for some remotes, such as Azure DevOps over SSH, and logs that as an error.

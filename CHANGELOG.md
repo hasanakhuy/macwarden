@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.6.1 - 2026-12-16
+
+### Changed
+
+- Less repetition in the overview: the headline carries the numbers of urgent and waiting findings, so the two figures for them are gone. A tile is name, state and what is checked; when it last ran moved into its card. Repositories inside a folded row show name and state only. The package check is titled "dependencies" instead of the names of the repositories next to it.
+- The menu bar lists only sources that are not healthy.
+
+### Security
+
+- Reading a repository can no longer start a program named in that repository's own Git configuration: `core.fsmonitor`, `log.showSignature` and `core.hooksPath` are overridden for every Git call, including those Gitleaks makes.
+
 ## 0.6.0 - 2026-12-16
 
 ### Added

@@ -309,6 +309,9 @@ SUBJECTS = {
 def subject(collector):
     """Says in a phrase what the source checks. The name of the repository or domain is the title, so it is not repeated here."""
     kind = collector.get("kind")
+    if kind == "osv" and collector.get("lockfiles"):
+        folders = sorted({Path(str(item)).parent.name for item in collector["lockfiles"]})
+        return "Known vulnerabilities in the packages of " + (", ".join(folders) if len(folders) <= 2 else f"{len(folders)} projects")
     if kind == "dns":
         record = collector.get("record_type", "DNS")
         return {"MX": "Mail servers of the domain", "NS": "Name servers of the domain"}.get(record, f"{record} records of the domain")
@@ -320,9 +323,8 @@ def label(collector):
     kind = collector.get("kind")
     if kind == "gitleaks" and collector.get("path"):
         return Path(str(collector["path"])).name
-    if kind == "osv" and collector.get("lockfiles"):
-        folders = sorted({Path(str(item)).parent.name for item in collector["lockfiles"]})
-        return ", ".join(folders) if len(folders) <= 2 else f"{len(folders)} projects"
+    if kind == "osv":
+        return "dependencies"
     if kind == "dns" and collector.get("hostname"):
         return f'{collector["hostname"]} {collector.get("record_type", "")}'.strip()
     return collector.get("name", "")
@@ -402,7 +404,7 @@ def tile_state(source, findings):
 FOLD_FROM = 7  # tiles in one group before repositories are folded by their parent folder
 
 
-def folded(members, known, by_source, tile):
+def folded(members, known, by_source, tile, compact=None):
     """Tiles of one group. With many repositories, those sharing a parent folder collapse into one row that opens on click."""
     parents = {}
     for item in members:
@@ -432,23 +434,24 @@ def folded(members, known, by_source, tile):
             status, state = "Healthy", "ok"
         parts.append(
             f'<details class="fold state-{state}"{" open" if state in ("error", "open") else ""}><summary><span class="dot"></span>'
-            f'<strong>{esc(name)}</strong><span class="size">{len(items)} repositories</span><span class="pill">{status}</span></summary>'
-            f'<div class="sources">{"".join(tile(item) for item in items)}</div></details>'
+            f'<strong>{esc(name)}</strong><span class="size">{len(items)} repositories, searched for credentials</span>'
+            f'<span class="pill">{status}</span></summary>'
+            f'<div class="sources">{"".join((compact or tile)(item) for item in items)}</div></details>'
         )
     return "".join(parts)
 
 
-def source_tile(source, collector, now, findings, note=""):
+def source_tile(source, collector, now, findings, note="", compact=False):
     """One tile: what the source checks, its state and when it last ran. Hovering opens a second card with how it works, what it looked at last time and its schedule."""
     status, state = tile_state(source, findings)
-    about = f'<p class="about">{esc(subject(collector))}</p>' if collector else ""
+    about = f'<p class="about">{esc(subject(collector))}</p>' if collector and not compact else ""
     problem = f'<p class="problem">{esc(source["error"])}</p>' if source["error"] else ""
-    checked = f'<p class="when">Checked {esc(brief(source["last_success"], now))}</p>' if source["last_success"] is not None else '<p class="when">Not checked yet</p>'
+    checked = ""
     detail = ""
     explanation = EXPLAIN.get(collector.get("kind")) if collector else None
     if explanation:
         minutes = collector.get("interval_minutes", 30)
-        facts = [("Schedule", rhythm(minutes))]
+        facts = [("Schedule", rhythm(minutes)), ("Last checked", brief(source["last_success"], now) if source["last_success"] is not None else "not yet")]
         attempt = field(source, "last_attempt")
         if attempt is not None:
             moment = attempt + minutes * 60
@@ -486,14 +489,18 @@ def source_rows(sources, collectors=None, now=None, events=(), checked=None):
         members = sorted((source for source in sources if tier(source) == number), key=attention)
         if not members:
             continue
-        tiles = folded(members, known, by_source, lambda item: source_tile(
-            item, known.get(item["name"]), now, by_source.get(item["name"], []), (checked or {}).get(item["name"], "")))
+        def tile(item, compact=False):
+            return source_tile(item, known.get(item["name"]), now, by_source.get(item["name"], []),
+                               (checked or {}).get(item["name"], ""), compact)
+
+        tiles = folded(members, known, by_source, tile, lambda item: tile(item, True))
         groups.append(f'<h3 class="tier">{title}<span>{lede}</span></h3>{tiles}')
     # Without configuration details, as in an old call, everything lands in one group without a heading.
     return "".join(groups) if collectors else f'<div class="sources">{"".join(source_tile(item, None, now, by_source.get(item["name"], [])) for item in sources)}</div>'
 
 
 def verdict(urgent, routine, failed):
+    more = f'<p class="also">{plural(routine, "more item", "more items")} to handle when convenient.</p>' if urgent and routine else ""
     if urgent:
         text = "1 incident needs your attention now." if urgent == 1 else f"{urgent} incidents need your attention now."
         tone = "alarm"
@@ -507,7 +514,7 @@ def verdict(urgent, routine, failed):
         text = "All quiet. No open findings."
         tone = "calm"
     also = f'<p class="also">{plural(failed, "source delivers", "sources deliver")} no data right now.</p>' if failed else ""
-    return tone, text, also
+    return tone, text, more + also
 
 
 SHIELDS = {
@@ -546,10 +553,8 @@ def write_report(
     # An open tab reloads itself every five minutes. The demo stays static.
     refresh = "" if demo else '<meta http-equiv="refresh" content="300">'
 
-    figures = [
-        figure("Urgent", len(urgent_groups), "alarm" if urgent_groups else ""),
-        figure("No rush", routine, "warn" if routine else ""),
-    ]
+    # The headline already says how much is urgent and how much can wait. The figures add what it does not say.
+    figures = []
     if acknowledged is not None:
         figures.append(figure("Acknowledged", acknowledged))
     figures.append(figure(
@@ -581,8 +586,8 @@ def write_report(
         )
     sections.append(
         '<section aria-labelledby="sources"><h2 id="sources">What is checked</h2>'
-        '<p class="lede">Each tile is one check and its state. Point at a tile, or tab to it, for a card with how the check works '
-        'and when it runs again. If the Mac sleeps, the agent catches up afterwards.</p>'
+        '<p class="lede">Each tile is one check and its state. Point at a tile, or tab to it, for a card with how the check works, '
+        'what it looked at last time and when it runs again. If the Mac sleeps, the agent catches up afterwards.</p>'
         f'{source_rows(sources, collectors, now, events, checked)}</section>'
     )
     document = (

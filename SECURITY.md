@@ -20,6 +20,7 @@ Include the version (`macwarden --version`), your macOS version and the steps to
 - It runs as your user, without administrator rights, and listens on no network port. The overview is a static local file without scripts.
 - It holds no credentials. There is no password, token or API key anywhere in its configuration or code paths.
 - It runs the scanners you configure (Homebrew, OSV-Scanner, Gitleaks) with a reduced environment and only on the paths you name. Their findings are as good as those tools and their databases.
+- A repository it searches is treated as untrusted: Git runs without your global configuration, without fetching anything, and with the settings overridden that would let a repository's own configuration start a program (`core.fsmonitor`, `log.showSignature`, `core.hooksPath`).
 - While the Mac sleeps or is switched off, nothing is checked.
 
 ## Attack surface

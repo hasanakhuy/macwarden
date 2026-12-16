@@ -265,8 +265,9 @@ class MonitorTests(unittest.TestCase):
             write_status(state / "status.json", events, sources, now, collectors=collectors)
             alarm = menubar.render(state, launcher, now)
         self.assertEqual(title(calm), f' | image="{IMAGES["ok"]}"')
-        self.assertIn("company.example MX: healthy", calm)
-        self.assertIn("Mail servers of the domain. Hourly", calm)
+        # Healthy sources are only counted. The menu lists a source when something is wrong with it.
+        self.assertIn("Sources: 1 of 1 healthy", calm)
+        self.assertNotIn("company.example MX: healthy", calm)
         self.assertIn(f'Quick check | bash="{launcher}" param1="quick" terminal="false" refresh="true"', calm)
         self.assertIn(f'Full check | bash="{launcher}" param1="full"', calm)
         self.assertEqual(title(alarm), f'1 | image="{IMAGES["alarm"]}"')
@@ -362,7 +363,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(status["routine"], 2)
         self.assertEqual(status["headline"], "Nothing urgent. 2 items to work through.")
         self.assertIn(status["headline"], page)
-        self.assertIn('<dt>No rush</dt><dd>2</dd>', page)
+        self.assertNotIn('<dt>No rush</dt>', page)
         self.assertIn('<span class="count">homebrew · 3 findings</span>', page)
         self.assertIn("<li>libxml2 <small>1.0</small>", page)
         menu = menubar.render(state, None, BASE_TIME)
@@ -436,7 +437,7 @@ class MonitorTests(unittest.TestCase):
         # in front. What matters here is that the finished check is visible.
         self.assertIn("checked | image=", shown.splitlines()[0])
         self.assertIn("Open overview", shown)
-        self.assertIn("background-items: healthy", shown)
+        self.assertIn(" healthy", shown)
 
         # "Full check" returns at once and leaves the work to a background run, visible as "checking".
         (state / "manual-done").unlink()
@@ -823,7 +824,9 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(add_sources(config, lockfiles=lists)[0], [])
         saved = json.loads(config.read_text(encoding="utf-8"))["collectors"]
         self.assertEqual(repository_lockfiles(saved), [])
-        self.assertEqual([label(item) for item in saved if item["kind"] == "osv"], ["3 projects"])
+        from macwarden.report import subject
+        self.assertEqual([(label(item), subject(item)) for item in saved if item["kind"] == "osv"],
+                         [("dependencies", "Known vulnerabilities in the packages of 3 projects")])
         # A repository you only cloned can be dropped, by the folder name the overview shows. It stays out afterwards.
         from macwarden.setup import forget_sources
         self.assertEqual(forget_sources(config, ["b"]), ["git-b"])
@@ -854,7 +857,9 @@ class SourceTests(unittest.TestCase):
         page = source_rows(sources, collectors, BASE_TIME, [finding])
         # Three repositories share the folder "work" and fold into one row. It is open because one of them has a finding.
         self.assertIn('<details class="fold state-open" open><summary><span class="dot"></span><strong>work</strong>'
-                      '<span class="size">3 repositories</span><span class="pill">1 open</span>', page)
+                      '<span class="size">3 repositories, searched for credentials</span><span class="pill">1 open</span>', page)
+        # Inside the row a repository is its name and state. What is searched stands once, on the row.
+        self.assertEqual(page.count("Credentials in the Git history"), 1)
         self.assertLess(page.index("<h3>d</h3>"), page.index('class="fold'))
         self.assertNotIn('class="fold', source_rows(sources[:6], collectors[:6], BASE_TIME, []))
 
