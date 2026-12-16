@@ -17,7 +17,7 @@ from .core import (
 )
 from .report import stamp, write_report, write_status
 from .setup import (
-    DEFAULT_STATE, TOOL_PATH, add_local_checks, add_sources, find_repositories, forget_sources, refresh_python_roots, repository_lockfiles, default_config, drop_retired, init_config, local_check,
+    DEFAULT_STATE, TOOL_PATH, add_local_checks, add_sources, discover_repositories, find_repositories, forget_sources, watch_folders, refresh_python_roots, repository_lockfiles, default_config, drop_retired, init_config, local_check,
     write_private_json,
 )
 
@@ -249,6 +249,8 @@ def enable(args, *, run=setup.system, home=None, pause=time.sleep, opener=open_r
             fresh = [str(path) for path in inside if str(path) not in checked]
             step(f"{len(inside)} repositories found under {folder}, {len(fresh)} of them new")
             repositories.extend(fresh)
+        watch_folders(config_path, args.repos_under)
+        note("New repositories below these folders are added by themselves from now on.")
     added, skipped = add_sources(
         config_path, repositories=repositories, lockfiles=args.lockfile, domains=args.domain, lookup=dns_baseline,
     )
@@ -470,6 +472,11 @@ def main(argv=None):
                 events, sources = view(db, [source["name"] for source in config["collectors"]], args.all)
                 print_view(events, sources)
             return 0
+        if args.command == "run":
+            found = discover_repositories(config_path, state, now)
+            if found:
+                print("New repositories found and added: " + ", ".join(found))
+                config, state = parse_config(config_path)
         with locked_state(state) as db:
             if args.command == "run":
                 return run_pass(

@@ -146,6 +146,46 @@ def forget_sources(config_path, wanted):
     return [source["name"] for source in gone]
 
 
+def watch_folders(config_path, folders):
+    """Remembers the folders given to "enable --repos-under", so repositories created there later are picked up."""
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    known = [item for item in document.get("watch_folders", []) if isinstance(item, str)]
+    fresh = [str(Path(folder).expanduser().resolve()) for folder in folders]
+    merged = list(dict.fromkeys(known + fresh))[:16]
+    if merged != known:
+        document["watch_folders"] = merged
+        write_private_json(config_path, document)
+    return merged
+
+
+def discover_repositories(config_path, state, now, every=3600):
+    """Adds repositories that appeared below the watched folders. Looks at most once an hour. Returns the new names.
+
+    Only the search for credentials is added. Dependency lists stay a choice made with "enable".
+    """
+    try:
+        document = json.loads(config_path.read_text(encoding="utf-8"))
+        folders = [item for item in document.get("watch_folders", []) if isinstance(item, str)]
+        if not folders:
+            return []
+        marker = Path(state) / "discovered"
+        if marker.exists() and 0 <= now - marker.stat().st_mtime < every:
+            return []
+        marker.touch()
+        checked = {source.get("path") for source in document["collectors"]} | set(document.get("skip_repositories", []))
+        fresh = [
+            str(path) for folder in folders if Path(folder).is_dir()
+            for path in find_repositories(folder) if str(path) not in checked
+        ]
+        if not fresh:
+            return []
+        added, _notes = add_sources(config_path, repositories=fresh)
+        refresh_python_roots(config_path)
+        return added
+    except (OSError, ValueError, KeyError, TypeError):
+        return []  # looking for new repositories must never stop a run
+
+
 def find_repositories(folder, depth=4, limit=200):
     """The Git repositories below a folder. Hidden folders and the inside of a repository are not searched."""
     found = []

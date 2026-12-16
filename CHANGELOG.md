@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, commands and configuration may still change.
 
+## 0.6.0 - 2026-12-16
+
+### Added
+
+- Folders given to `enable --repos-under` are remembered. The background service looks there once an hour and adds new repositories to the search for credentials. A repository removed with `forget` stays out.
+
 ## 0.5.1 - 2026-12-16
 
 ### Changed

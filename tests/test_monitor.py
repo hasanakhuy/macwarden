@@ -826,6 +826,20 @@ class SourceTests(unittest.TestCase):
             forget_sources(config, ["nowhere"])
         # The name of a folder removes every repository directly inside it.
         self.assertEqual(forget_sources(config, ["group"]), ["git-d"])
+        # A watched folder is searched again later: a new repository is added, a forgotten one is not, and at most hourly.
+        from macwarden.setup import discover_repositories, watch_folders
+        state = self.directory / "watch-state"
+        state.mkdir()
+        self.assertEqual(discover_repositories(config, state, BASE_TIME), [])
+        self.assertEqual(watch_folders(config, [str(work)]), [str(work.resolve())])
+        (work / "fresh" / ".git").mkdir(parents=True)
+        self.assertEqual(discover_repositories(config, state, time.time()), ["git-fresh"])
+        (work / "later" / ".git").mkdir(parents=True)
+        self.assertEqual(discover_repositories(config, state, time.time()), [])
+        self.assertEqual(discover_repositories(config, state, time.time() + 3601), ["git-later"])
+        names = [item["name"] for item in json.loads(config.read_text(encoding="utf-8"))["collectors"]]
+        self.assertNotIn("git-b", names)
+        self.assertNotIn("git-d", names)
         sources = [{"name": item["name"], "error": None, "last_success": BASE_TIME, "last_attempt": BASE_TIME} for item in collectors]
         finding = {"source": "git-b", "level": 20, "title": "Credential found", "id": 1}
         page = source_rows(sources, collectors, BASE_TIME, [finding])

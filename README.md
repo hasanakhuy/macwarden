@@ -63,7 +63,7 @@ brew install gitleaks osv-scanner
 macwarden enable --repo ~/Projects/my-project --domain company.example
 ```
 
-`--repos-under ~/Projects` adds every Git repository below a folder at once. With many repositories the overview folds them by their parent folder. A repository is searched for credentials, and the dependency lists at its top level go into the package check.
+`--repos-under ~/Projects` adds every Git repository below a folder at once, and repositories you create or clone there later are added by themselves. With many repositories the overview folds them by their parent folder. A repository is searched for credentials, and the dependency lists at its top level go into the package check.
 
 For the shield in the menu bar:
 
