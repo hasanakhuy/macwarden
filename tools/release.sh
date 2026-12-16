@@ -1,12 +1,17 @@
 #!/bin/bash
 # Maintainer tool: test, publish and install the version named in macwarden/__init__.py, in one go.
 #   tools/release.sh "what changed"
+#   tools/release.sh --fast "what changed"
 # It stops at the first problem: a failing test, a tag that exists already, a red run on GitHub.
+# With --fast the tests run here under every installed Python, and the tag is set without waiting for GitHub.
+# GitHub still runs them; a red run then means a follow-up release, so use it for small changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+fast=""
+if [ "${1:-}" = "--fast" ]; then fast=1; shift; fi
 message="${1:-}"
-[ -n "$message" ] || { echo 'Usage: tools/release.sh "what changed"'; exit 2; }
+[ -n "$message" ] || { echo 'Usage: tools/release.sh [--fast] "what changed"'; exit 2; }
 python=$(command -v python3.11 || command -v python3)
 version=$("$python" -c 'import pathlib, re; print(re.search(r"__version__ = \"([^\"]+)\"", pathlib.Path("macwarden/__init__.py").read_text()).group(1))')
 tag="v$version"
@@ -17,7 +22,15 @@ fi
 grep -q "^## $version " CHANGELOG.md || { echo "CHANGELOG.md has no section for $version."; exit 1; }
 
 echo "== Tests"
-"$python" -m unittest discover -s tests
+if [ -n "$fast" ]; then
+    for candidate in python3.11 python3.12 python3.13 python3.14 python3.15; do
+        if command -v "$candidate" >/dev/null; then
+            "$candidate" -m unittest discover -s tests 2>&1 | tail -1 | sed "s/^/$candidate: /"
+        fi
+    done
+else
+    "$python" -m unittest discover -s tests
+fi
 
 echo "== Personal details"
 # Known hits, such as your own account name in the repository address, are remembered once and then pass silently.
@@ -35,15 +48,18 @@ git diff --cached --quiet || git commit -qm "$version: $message"
 git push -q
 commit=$(git rev-parse HEAD)
 
-echo "== Waiting for the tests on GitHub"
+[ -n "$fast" ] || echo "== Waiting for the tests on GitHub"
 run=""
+[ -z "$fast" ] || run="skipped"
 for _ in $(seq 1 30); do
+    [ -z "$run" ] || break
     run=$(gh run list --workflow tests.yml --commit "$commit" --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-    [ -n "$run" ] && break
-    sleep 2
+    [ -n "$run" ] || sleep 2
 done
 [ -n "$run" ] || { echo "No test run appeared for $commit. Nothing was tagged."; exit 1; }
-gh run watch "$run" --exit-status >/dev/null || { echo "The tests failed on GitHub. Nothing was tagged: gh run view $run --log-failed"; exit 1; }
+if [ -z "$fast" ]; then
+    gh run watch "$run" --exit-status >/dev/null || { echo "The tests failed on GitHub. Nothing was tagged: gh run view $run --log-failed"; exit 1; }
+fi
 
 echo "== Tag and release $tag"
 git tag "$tag"
@@ -51,8 +67,11 @@ git push -q origin "$tag"
 notes=$(awk -v v="$version" '$0 ~ "^## " v " " {on = 1; next} /^## / {on = 0} on' CHANGELOG.md)
 gh release create "$tag" --title "Macwarden $version" --notes "$notes" >/dev/null
 
-echo "== Install $tag here"
-repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-pipx install --force "git+https://github.com/$repository@$tag" >/dev/null
+echo "== Reload here"
+# This folder is the released code now. Installed once as a link to it, nothing has to be fetched again.
+if ! pipx runpip macwarden show macwarden 2>/dev/null | grep -q "^Editable project location"; then
+    pipx install --force --editable . >/dev/null
+fi
 macwarden enable --no-open --no-wait >/dev/null
 macwarden --version
+[ -z "$fast" ] || echo "Not waited for GitHub. Check later: gh run list --workflow tests.yml --limit 1"
