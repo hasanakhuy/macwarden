@@ -293,16 +293,18 @@ def routine_rows(events, names=None):
     return f'<div class="stack">{"".join(rows)}</div>'
 
 
+# What a check does, as a sentence with a verb. A bare "Credentials in the Git history" next to "Healthy"
+# reads as if credentials had been found.
 SUBJECTS = {
-    "mac_inventory": "Installed apps and command line tools on this Mac",
-    "homebrew": "Known vulnerabilities in Homebrew packages",
-    "system_updates": "Updates for macOS that are waiting to be installed",
-    "open_ports": "Programs that accept connections from the network",
-    "background_items": "New or changed programs that start by themselves",
-    "gitleaks": "Credentials in the Git history",
-    "trusted_certificates": "Certificates this Mac was told to trust",
-    "python_packages": "Known vulnerabilities in installed Python packages",
-    "osv": "Known vulnerabilities in the packages your projects depend on",
+    "mac_inventory": "Checks installed apps and command line tools",
+    "homebrew": "Looks for known vulnerabilities in Homebrew packages",
+    "system_updates": "Looks for macOS updates that are waiting",
+    "open_ports": "Lists programs that accept connections from the network",
+    "background_items": "Watches for new or changed programs that start by themselves",
+    "gitleaks": "Searches the Git history for credentials",
+    "trusted_certificates": "Watches which certificates this Mac is told to trust",
+    "python_packages": "Looks for known vulnerabilities in installed Python packages",
+    "osv": "Looks for known vulnerabilities in the packages your projects depend on",
 }
 
 
@@ -311,10 +313,13 @@ def subject(collector):
     kind = collector.get("kind")
     if kind == "osv" and collector.get("lockfiles"):
         folders = sorted({Path(str(item)).parent.name for item in collector["lockfiles"]})
-        return "Known vulnerabilities in the packages of " + (", ".join(folders) if len(folders) <= 2 else f"{len(folders)} projects")
+        return "Looks for known vulnerabilities in the packages of " + (", ".join(folders) if len(folders) <= 2 else f"{len(folders)} projects")
     if kind == "dns":
         record = collector.get("record_type", "DNS")
-        return {"MX": "Mail servers of the domain", "NS": "Name servers of the domain"}.get(record, f"{record} records of the domain")
+        return {
+            "MX": "Compares the mail servers of the domain with what you expect",
+            "NS": "Compares the name servers of the domain with what you expect",
+        }.get(record, f"Compares the {record} records of the domain with what you expect")
     return SUBJECTS.get(kind, "Custom check")
 
 

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 ### Changed
 
 - Less repetition in the overview: the headline carries the numbers of urgent and waiting findings, so the two figures for them are gone. A tile is name, state and what is checked; when it last ran moved into its card. Repositories inside a folded row show name and state only. The package check is titled "dependencies" instead of the names of the repositories next to it.
+- A tile says what its check does, as a sentence: "Searches the Git history for credentials" instead of "Credentials in the Git history", which read like a finding next to "Healthy".
 - The menu bar lists only sources that are not healthy.
 
 ### Security

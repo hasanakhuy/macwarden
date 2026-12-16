@@ -826,7 +826,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(repository_lockfiles(saved), [])
         from macwarden.report import subject
         self.assertEqual([(label(item), subject(item)) for item in saved if item["kind"] == "osv"],
-                         [("dependencies", "Known vulnerabilities in the packages of 3 projects")])
+                         [("dependencies", "Looks for known vulnerabilities in the packages of 3 projects")])
         # A repository you only cloned can be dropped, by the folder name the overview shows. It stays out afterwards.
         from macwarden.setup import forget_sources
         self.assertEqual(forget_sources(config, ["b"]), ["git-b"])
@@ -859,7 +859,7 @@ class SourceTests(unittest.TestCase):
         self.assertIn('<details class="fold state-open" open><summary><span class="dot"></span><strong>work</strong>'
                       '<span class="size">3 repositories, searched for credentials</span><span class="pill">1 open</span>', page)
         # Inside the row a repository is its name and state. What is searched stands once, on the row.
-        self.assertEqual(page.count("Credentials in the Git history"), 1)
+        self.assertEqual(page.count("Searches the Git history for credentials"), 1)
         self.assertLess(page.index("<h3>d</h3>"), page.index('class="fold'))
         self.assertNotIn('class="fold', source_rows(sources[:6], collectors[:6], BASE_TIME, []))
 
