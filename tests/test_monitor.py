@@ -841,8 +841,10 @@ class SourceTests(unittest.TestCase):
         pointer.write_text("# shared\n-r ../requirements.txt\n", encoding="utf-8")
         unread = self.directory / "shop" / "app" / "package-lock.json"
         unread.parent.mkdir()
-        unread.write_text("{}", encoding="utf-8")
-        both = developer.collect({**lockfile, "lockfiles": [str(listing), str(pointer)]})
+        unread.write_text('{"packages": {"": {}, "node_modules/left-pad": {"version": "1.0.0"}}}', encoding="utf-8")
+        bare = self.directory / "shop" / "api" / "package-lock.json"
+        bare.write_text('{"name": "api", "lockfileVersion": 3, "packages": {"": {"name": "api"}}}', encoding="utf-8")
+        both = developer.collect({**lockfile, "lockfiles": [str(listing), str(pointer), str(bare)]})
         self.assertNotIn("Package check incomplete", [item["title"] for item in both])
         three = developer.collect({**lockfile, "lockfiles": [str(listing), str(pointer), str(unread)]})
         self.assertEqual([item["detail"] for item in three if item["title"] == "Package check incomplete"],

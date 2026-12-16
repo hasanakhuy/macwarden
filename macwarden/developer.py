@@ -371,15 +371,26 @@ def _osv_scan(config: dict, lockfiles: set[Path], named: bool = True) -> list[di
 
 
 def _nothing_listed(path: Path) -> bool:
-    """True for a requirements.txt that names no package, such as one that only points to other files.
-    The scanner has nothing to report for it, which is not a failure."""
-    if path.name != "requirements.txt":
-        return False
+    """True for a dependency list that names no package: a requirements.txt that only points to other files,
+    or the package-lock.json of a project without dependencies. The scanner has nothing to report for
+    it, which is not a failure."""
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace")[:200_000].splitlines()
+        text = path.read_text(encoding="utf-8", errors="replace")[:200_000]
     except OSError:
         return False
-    return not any(line.strip() and not line.lstrip().startswith(("#", "-")) for line in lines)
+    if path.name == "requirements.txt":
+        return not any(line.strip() and not line.lstrip().startswith(("#", "-")) for line in text.splitlines())
+    if path.name == "package-lock.json":
+        try:
+            document = json.loads(text)
+        except ValueError:
+            return False
+        if not isinstance(document, dict):
+            return False
+        packages, older = document.get("packages", {}), document.get("dependencies", {})
+        # The entry with the empty name is the project itself.
+        return isinstance(packages, dict) and not set(packages) - {""} and not older
+    return False
 
 
 def _check_osv_refresh_version(config: dict, cwd: Path, env: dict[str, str]) -> None:
